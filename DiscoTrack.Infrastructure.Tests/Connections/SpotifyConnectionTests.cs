@@ -68,7 +68,7 @@ public class SpotifyConnectionTests
 		Assert.Equal("client-id", query["client_id"]);
 		Assert.Equal("code", query["response_type"]);
 		Assert.Equal("https://disco.example/oauth/spotify/callback", query["redirect_uri"]);
-		Assert.Equal("user-read-recently-played", query["scope"]);
+		Assert.Equal("user-read-recently-played playlist-read-private playlist-read-collaborative", query["scope"]);
 		Assert.Equal("state-1", query["state"]);
 		Assert.DoesNotContain("client-secret", address.Query);
 	}

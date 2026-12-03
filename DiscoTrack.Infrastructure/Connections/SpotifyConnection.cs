@@ -19,7 +19,7 @@ public class SpotifyConnection(
 	private const string Provider = SpotifyAccessTokens.Provider;
 
 	// Every scope a feature built on this connection needs
-	private static readonly IReadOnlyList<string> Scopes = ["user-read-recently-played"];
+	private static readonly IReadOnlyList<string> Scopes = ["user-read-recently-played", "playlist-read-private", "playlist-read-collaborative"];
 
 	private readonly SpotifyOptions _options = options.Value;
 
