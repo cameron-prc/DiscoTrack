@@ -12,8 +12,8 @@
 
 <form @onsubmit="AddPlaylist">
 	<label>
-		Spotify playlist link
-		<input type="text" @bind="_reference" placeholder="https://open.spotify.com/playlist/..." size="60" disabled="@_adding" />
+		Spotify or YouTube playlist link
+		<input type="text" @bind="_reference" placeholder="https://open.spotify.com/playlist/... or https://www.youtube.com/playlist?list=..." size="80" disabled="@_adding" />
 	</label>
 	<button type="submit" disabled="@_adding">Add</button>
 </form>
@@ -36,6 +36,7 @@ else
 		<thead>
 			<tr>
 				<th>Name</th>
+				<th>From</th>
 				<th>Owner</th>
 				<th>Items</th>
 				<th>Last copied</th>
@@ -51,9 +52,10 @@ else
 						<a href="/playlists/@playlist.Id">@playlist.Name</a>
 						@if (playlist.RemovedAt is not null)
 						{
-							<span> (no longer on Spotify)</span>
+							<span> (no longer available)</span>
 						}
 					</td>
+					<td>@Service(playlist)</td>
 					<td>@playlist.OwnerName</td>
 					<td>@playlist.ItemCount</td>
 					<td>@(playlist.LastImportedAt?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "not yet")</td>
@@ -102,9 +104,9 @@ else
 		{
 			_message = result.GetLeft[0] switch
 			{
-				UnrecognisedPlaylistReferenceError => "That is not a Spotify playlist link.",
-				UnableToFindPlaylistAtSourceError => "Spotify has no playlist at that link, or it is private to someone else.",
-				UnableToReadPlaylistSourceError error => $"Spotify could not be read: {error.Message}",
+				UnrecognisedPlaylistReferenceError => "That is not a Spotify or YouTube playlist link.",
+				UnableToFindPlaylistAtSourceError => "There is no playlist at that link, or it is private to someone else.",
+				UnableToReadPlaylistSourceError error => $"The playlist could not be read: {error.Message}",
 				_ => "The playlist could not be added.",
 			};
 		}
@@ -121,6 +123,16 @@ else
 		}
 
 		_adding = false;
+	}
+
+	private static string Service(Playlist playlist)
+	{
+		return playlist.ExternalId.Provider switch
+		{
+			Provider.SpotifyPlaylist => "Spotify",
+			Provider.YouTubePlaylist => "YouTube",
+			var provider => provider.ToString(),
+		};
 	}
 
 	// The playlist and the items already copied are kept; it is no longer updated

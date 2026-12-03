@@ -1,0 +1,20 @@
+{
+  "kind": "youtube#playlistListResponse",
+  "etag": "etag-list",
+  "pageInfo": { "totalResults": 1, "resultsPerPage": 5 },
+  "items": [
+    {
+      "kind": "youtube#playlist",
+      "etag": "etag-playlist",
+      "id": "PLexampleRoadTrip0001",
+      "snippet": {
+        "publishedAt": "2026-03-01T08:00:00Z",
+        "channelId": "UCexampleListener000000001",
+        "title": "Road Trip",
+        "description": "For the drive north",
+        "channelTitle": "Example Listener"
+      },
+      "contentDetails": { "itemCount": 3 }
+    }
+  ]
+}

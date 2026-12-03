@@ -23,6 +23,11 @@ public class SpotifyConnection(
 
 	private readonly SpotifyOptions _options = options.Value;
 
+	public string Name
+	{
+		get { return Provider; }
+	}
+
 	public bool IsConfigured
 	{
 		get { return _options.IsConfigured; }

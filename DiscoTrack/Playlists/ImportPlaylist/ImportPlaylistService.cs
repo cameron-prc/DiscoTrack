@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace DiscoTrack.Playlists.ImportPlaylist;
 
 public class ImportPlaylistService(
-	IPlaylistSource source,
+	IEnumerable<IPlaylistSource> sources,
 	IPlaylists playlists,
 	IResolveProviderTracksService resolveProviderTracks,
 	TimeProvider timeProvider,
@@ -33,6 +33,13 @@ public class ImportPlaylistService(
 		if (playlist is null)
 		{
 			return new List<IImportPlaylistError> { new UnableToFindPlaylistError() };
+		}
+
+		var source = sources.FirstOrDefault(candidate => candidate.PlaylistProvider == playlist.ExternalId.Provider);
+
+		if (source is null)
+		{
+			return new List<IImportPlaylistError> { new UnableToReadPlaylistItemsFromSourceError($"Nothing reads {playlist.ExternalId.Provider} playlists") };
 		}
 
 		var copyItems = !onlyWhenChanged || playlist.HasChangedSinceImport;

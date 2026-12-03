@@ -14,4 +14,5 @@ public interface IMusicBrainzClient
 	Task<IReadOnlyList<ReleaseGroup>> BrowseReleaseGroups(string artistId, IReadOnlyList<string> types, int limit, int offset, CancellationToken ct);
 	Task<IReadOnlyList<ReleaseGroup>> SearchReleaseGroups(string query, int limit, int offset, CancellationToken ct);
 	Task<IReadOnlyList<Artist>> SearchArtists(string query, int limit, int offset, CancellationToken ct);
+	Task<IReadOnlyList<Recording>> SearchRecordings(string query, int limit, int offset, CancellationToken ct);
 }

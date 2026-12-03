@@ -5,6 +5,9 @@ namespace DiscoTrack.Connections;
 // An account with an outside provider that the app acts on behalf of
 public interface IProviderConnection
 {
+	/// <summary>The provider's name, as it appears in the address the provider redirects back to.</summary>
+	string Name { get; }
+
 	bool IsConfigured { get; }
 
 	Task<bool> IsConnected(CancellationToken ct);

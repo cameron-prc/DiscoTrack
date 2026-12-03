@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Playlists.AddPlaylist;
 
-public class AddPlaylistService(IPlaylistSource source, IPlaylists playlists, ILogger<AddPlaylistService> logger) : IAddPlaylistService
+public class AddPlaylistService(IEnumerable<IPlaylistSource> sources, IPlaylists playlists, ILogger<AddPlaylistService> logger) : IAddPlaylistService
 {
 	/// <summary>
 	/// <para>Tracks the playlist a pasted link or id refers to, adding it when it is not held yet. Its items are not copied here.</para>
@@ -14,12 +14,17 @@ public class AddPlaylistService(IPlaylistSource source, IPlaylists playlists, IL
 		ProviderPlaylist? providerPlaylist;
 		Playlist? knownPlaylist;
 
-		var playlistId = source.FindPlaylistId(reference);
+		// The first source that reads the pasted text as one of its own playlists takes it
+		var recognised = sources
+			.Select(candidate => (Source: candidate, PlaylistId: candidate.FindPlaylistId(reference)))
+			.FirstOrDefault(candidate => candidate.PlaylistId is not null);
 
-		if (playlistId is null)
+		if (recognised.PlaylistId is not { } playlistId)
 		{
 			return new List<IAddPlaylistError> { new UnrecognisedPlaylistReferenceError() };
 		}
+
+		var source = recognised.Source;
 
 		try
 		{

@@ -98,7 +98,7 @@ public class SqlitePlaylists(IOptions<SqliteOptions> options) : IPlaylists
 					DurationMs = item.DurationMs,
 					DiscNumber = item.DiscNumber,
 					TrackNumber = item.TrackNumber,
-					Artists = artists[item.Position].Select(artist => new ProviderArtist(ToExternalId(artist.Provider, artist.Value), artist.Name)).ToList(),
+					Artists = artists[item.Position].Select(artist => new ProviderArtist(artist.Provider is null || artist.Value is null ? null : ToExternalId(artist.Provider, artist.Value), artist.Name)).ToList(),
 					AlbumId = item.AlbumProvider is null || item.AlbumValue is null ? null : ToExternalId(item.AlbumProvider, item.AlbumValue),
 					AlbumTitle = item.AlbumTitle,
 				}))
@@ -123,8 +123,8 @@ public class SqlitePlaylists(IOptions<SqliteOptions> options) : IPlaylists
 				PlaylistId = id,
 				ItemPosition = item.Position,
 				Position = index + 1,
-				Provider = artist.Id.Provider.ToString(),
-				Value = artist.Id.Value,
+				Provider = artist.Id?.Provider.ToString(),
+				Value = artist.Id?.Value,
 				Name = artist.Name,
 			})),
 			transaction);
@@ -237,8 +237,8 @@ public class SqlitePlaylists(IOptions<SqliteOptions> options) : IPlaylists
 		public string PlaylistId { get; init; } = "";
 		public int ItemPosition { get; init; }
 		public int Position { get; init; }
-		public string Provider { get; init; } = "";
-		public string Value { get; init; } = "";
+		public string? Provider { get; init; }
+		public string? Value { get; init; }
 		public string Name { get; init; } = "";
 	}
 }

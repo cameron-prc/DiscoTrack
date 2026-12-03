@@ -29,7 +29,7 @@ public class SyncPlaylistsServiceTests
 
 	private SyncPlaylistsService Sync()
 	{
-		return new SyncPlaylistsService(_source.Object, _playlists.Object, _time.Object, NullLogger<SyncPlaylistsService>.Instance);
+		return new SyncPlaylistsService([_source.Object], _playlists.Object, _time.Object, NullLogger<SyncPlaylistsService>.Instance);
 	}
 
 	[Fact]

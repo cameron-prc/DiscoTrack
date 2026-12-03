@@ -21,6 +21,8 @@ builder.Services
 	.AddSpotifyListenHistorySource()
 	.AddSqliteListenHistory()
 	.AddSpotifyPlaylistSource()
+	.AddYouTubeConnection(builder.Configuration)
+	.AddYouTubePlaylistSource()
 	.AddSqlitePlaylists()
 	.AddJobs()
 	.AddInMemoryJobQueue()
@@ -38,11 +40,19 @@ if (!app.Environment.IsDevelopment())
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseAntiforgery();
 
-app.MapGet("/oauth/spotify/callback", async (string? code, string? state, string? error, IProviderConnection connection, CancellationToken ct) =>
+app.MapGet("/oauth/{provider}/callback", async (string provider, string? code, string? state, string? error, IEnumerable<IProviderConnection> connections, CancellationToken ct) =>
 {
-	var result = await connection.CompleteAuthorisation(code, state, error, ct);
+	var connection = connections.FirstOrDefault(candidate => string.Equals(candidate.Name, provider, StringComparison.OrdinalIgnoreCase));
 
-	return Results.Redirect(result.IsRight ? "/spotify" : $"/spotify?failure={Uri.EscapeDataString(result.GetLeft[0].GetType().Name)}");
+	if (connection is null)
+	{
+		return Results.NotFound();
+	}
+
+	var result = await connection.CompleteAuthorisation(code, state, error, ct);
+	var page = $"/{connection.Name.ToLowerInvariant()}";
+
+	return Results.Redirect(result.IsRight ? page : $"{page}?failure={Uri.EscapeDataString(result.GetLeft[0].GetType().Name)}");
 });
 
 app.MapStaticAssets();

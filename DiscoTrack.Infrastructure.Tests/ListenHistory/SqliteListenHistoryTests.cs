@@ -152,6 +152,21 @@ public sealed class SqliteListenHistoryTests : IDisposable
 		Assert.Null(await _history.GetLatestPlayedAt(Provider.Subsonic, CancellationToken.None));
 	}
 
+	[Fact]
+	public async Task AddPlays_round_trips_an_artist_the_provider_gives_no_id_for()
+	{
+		var play = new Play
+		{
+			PlayedAt = Morning,
+			Track = new ProviderTrack { Id = new YouTubeVideoId("yt-genesis"), Title = "Pendulum - Genesis", Artists = [new ProviderArtist(null, "PendulumVEVO")] },
+		};
+
+		await _history.AddPlays([play], CancellationToken.None);
+
+		var stored = Assert.Single(await _history.GetPlays(0, 50, CancellationToken.None));
+		Assert.Equal([new ProviderArtist(null, "PendulumVEVO")], stored.Track.Artists);
+	}
+
 	private static Play Play(string trackId, DateTimeOffset playedAt)
 	{
 		return trackId == "trk-bare"

@@ -26,9 +26,21 @@ public class AddPlaylistServiceTests
 			.Callback((Playlist playlist, CancellationToken _) => _saved.Add(playlist));
 	}
 
+	private readonly Mock<IPlaylistSource> _otherSource = new();
+
 	private AddPlaylistService Add()
 	{
-		return new AddPlaylistService(_source.Object, _playlists.Object, NullLogger<AddPlaylistService>.Instance);
+		return new AddPlaylistService([_otherSource.Object, _source.Object], _playlists.Object, NullLogger<AddPlaylistService>.Instance);
+	}
+
+	[Fact]
+	public async Task Asks_only_the_source_that_recognises_the_link_for_the_playlist()
+	{
+		await Add().Run(Link, CancellationToken.None);
+
+		_otherSource.Verify(source => source.FindPlaylistId(Link), Times.Once);
+		_otherSource.Verify(source => source.GetPlaylist(It.IsAny<ExternalId>(), It.IsAny<CancellationToken>()), Times.Never);
+		_source.Verify(source => source.GetPlaylist(RoadTrip, It.IsAny<CancellationToken>()), Times.Once);
 	}
 
 	[Fact]

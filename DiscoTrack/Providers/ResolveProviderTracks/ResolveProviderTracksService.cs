@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Providers.ResolveProviderTracks;
 
-public class ResolveProviderTracksService(
+public partial class ResolveProviderTracksService(
 	IDiscographySource source,
 	ICatalogue catalogue,
 	ISyncAlbumWithDiscographyService syncAlbumWithDiscography,
@@ -29,6 +29,10 @@ public class ResolveProviderTracksService(
 	/// from the provider's description alone, holding only the provider's ids. Nothing is created when the discography could not be asked.
 	/// </para>
 	/// <para>A track that is not on an album holding the discography's tracklist is left unresolved.</para>
+	/// <para>
+	/// A track the provider gives no album for, such as a video, is only resolved on a strong match: a catalogue track, or a recording
+	/// the discography scores highly, with the same title by an artist of the same name. Anything weaker is left unresolved and nothing is created for it.
+	/// </para>
 	/// </summary>
 	public async Task<Either<IList<IResolveProviderTracksError>, ResolveProviderTracksResponse>> Run(IReadOnlyList<ProviderTrack> providerTracks, CancellationToken cancellationToken)
 	{
@@ -60,7 +64,199 @@ public class ResolveProviderTracksService(
 			}
 		}
 
+		var albumlessTracks = providerTracks.Where(providerTrack => providerTrack.AlbumId is null).ToList();
+
+		if (albumlessTracks.Count > 0)
+		{
+			try
+			{
+				resolvedTracks.AddRange(await ResolveAlbumlessTracks(albumlessTracks, knownAlbums, artistExternalIds, createdAlbums, cancellationToken));
+			}
+			catch (Exception exception) when (exception is not OperationCanceledException)
+			{
+				logger.LogWarning(exception, "Failed to resolve the {TrackCount} tracks that have no album", albumlessTracks.Count);
+			}
+		}
+
 		return new ResolveProviderTracksResponse(resolvedTracks, providerTracks.Except(resolvedTracks).ToList(), createdAlbums);
+	}
+
+	// The discography must be this sure of a recording before a track with no album is put on one of its releases
+	private const int MinimumRecordingScore = 90;
+
+	// "(Official Video)", "[Lyrics]" and the like say what kind of upload it is, not which song
+	[System.Text.RegularExpressions.GeneratedRegex(@"\s*[\(\[][^\)\]]*\b(official|video|audio|lyrics?|visuali[sz]er|hd|hq|4k|mv)\b[^\)\]]*[\)\]]", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+	private static partial System.Text.RegularExpressions.Regex UploadNote();
+
+	private async Task<IReadOnlyList<ProviderTrack>> ResolveAlbumlessTracks(
+		IReadOnlyList<ProviderTrack> providerTracks,
+		List<Album> knownAlbums,
+		HashSet<ExternalId> artistExternalIds,
+		List<Album> createdAlbums,
+		CancellationToken cancellationToken)
+	{
+		var heldIds = await catalogue.FindTrackAlbums(providerTracks.Select(providerTrack => providerTrack.Id).Distinct().ToList(), cancellationToken);
+		var resolvedIds = heldIds.Keys.ToHashSet();
+		var albumTracks = new Dictionary<AlbumId, List<Track>>();
+
+		foreach (var providerTrack in providerTracks.Where(providerTrack => !heldIds.ContainsKey(providerTrack.Id)).DistinctBy(providerTrack => providerTrack.Id))
+		{
+			try
+			{
+				if (await ResolveAlbumlessTrack(providerTrack, knownAlbums, albumTracks, artistExternalIds, createdAlbums, cancellationToken))
+				{
+					resolvedIds.Add(providerTrack.Id);
+				}
+			}
+			catch (Exception exception) when (exception is not OperationCanceledException)
+			{
+				logger.LogWarning(exception, "Failed to resolve {ProviderTrack}", providerTrack);
+			}
+		}
+
+		return providerTracks.Where(providerTrack => resolvedIds.Contains(providerTrack.Id)).ToList();
+	}
+
+	private async Task<bool> ResolveAlbumlessTrack(
+		ProviderTrack providerTrack,
+		List<Album> knownAlbums,
+		Dictionary<AlbumId, List<Track>> albumTracks,
+		HashSet<ExternalId> artistExternalIds,
+		List<Album> createdAlbums,
+		CancellationToken cancellationToken)
+	{
+		if (DescribeSong(providerTrack) is not var (artistName, title))
+		{
+			return false;
+		}
+
+		var artistKey = MatchKey.For(artistName);
+		var titleKey = MatchKey.For(title);
+
+		foreach (var knownAlbum in knownAlbums.Where(knownAlbum => knownAlbum.Artists.Any(albumArtist => MatchKey.For(albumArtist.Artist.Name) == artistKey)).ToList())
+		{
+			var tracks = await GetAlbumTracks(knownAlbum.Id, albumTracks, cancellationToken);
+			var knownTrack = tracks.FirstOrDefault(track => MatchKey.For(track.Title) == titleKey);
+
+			if (knownTrack is not null)
+			{
+				await Attach(providerTrack, knownTrack, knownAlbum, tracks, artistExternalIds, cancellationToken);
+
+				return true;
+			}
+		}
+
+		var releases = (await source.SearchRecordings(artistName, title, cancellationToken))
+			.Where(match => match.Score >= MinimumRecordingScore)
+			.Where(match => MatchKey.For(match.Title) == titleKey)
+			.Where(match => match.ArtistNames.Any(name => MatchKey.For(name) == artistKey))
+			.SelectMany(match => match.Releases.Select(release => (match.RecordingId, Release: release)))
+			.DistinctBy(candidate => candidate.Release.ReleaseId)
+			.ToList();
+		var releaseId = ChooseRelease(releases.Select(candidate => candidate.Release).ToList());
+
+		if (releaseId is null)
+		{
+			logger.LogDebug("Nothing matches {ProviderTrack} strongly enough as {Title} by {Artist}", providerTrack, title, artistName);
+
+			return false;
+		}
+
+		var recordingId = releases.First(candidate => candidate.Release.ReleaseId == releaseId).RecordingId;
+		var heldAlbum = knownAlbums.FirstOrDefault(knownAlbum => knownAlbum.ExternalIds.Contains(releaseId));
+		var album = heldAlbum;
+
+		if (album is null)
+		{
+			album = new Album { Title = title, Year = 0, ExternalIds = [releaseId] };
+			await catalogue.SaveAlbum(album, cancellationToken);
+		}
+
+		var releaseTracks = await GetAlbumTracks(album.Id, albumTracks, cancellationToken);
+
+		if (releaseTracks.Count == 0)
+		{
+			knownAlbums.Remove(album);
+			album = await SyncAlbum(album, knownAlbums, cancellationToken);
+
+			if (album is null)
+			{
+				return false;
+			}
+
+			if (heldAlbum is null)
+			{
+				createdAlbums.Add(album);
+			}
+
+			albumTracks.Remove(album.Id);
+			releaseTracks = await GetAlbumTracks(album.Id, albumTracks, cancellationToken);
+		}
+
+		var sameTitle = releaseTracks.Where(track => MatchKey.For(track.Title) == titleKey).ToList();
+		var releaseTrack = releaseTracks.FirstOrDefault(track => track.ExternalIds.Contains(recordingId))
+			?? (sameTitle.Count == 1 ? sameTitle[0] : null);
+
+		if (releaseTrack is null)
+		{
+			logger.LogDebug("{Album} has no track matching {ProviderTrack}", album, providerTrack);
+
+			return false;
+		}
+
+		await Attach(providerTrack, releaseTrack, album, releaseTracks, artistExternalIds, cancellationToken);
+
+		return true;
+	}
+
+	private async Task<List<Track>> GetAlbumTracks(AlbumId albumId, Dictionary<AlbumId, List<Track>> albumTracks, CancellationToken cancellationToken)
+	{
+		if (!albumTracks.TryGetValue(albumId, out var tracks))
+		{
+			tracks = (await catalogue.GetAlbumTracks(albumId, cancellationToken)).ToList();
+			albumTracks[albumId] = tracks;
+		}
+
+		return tracks;
+	}
+
+	private async Task Attach(ProviderTrack providerTrack, Track track, Album album, List<Track> albumTracks, HashSet<ExternalId> artistExternalIds, CancellationToken cancellationToken)
+	{
+		track.AddExternalIds(ProviderIds(providerTrack));
+
+		foreach (var artist in IdentifyArtists(providerTrack, track, album, artistExternalIds))
+		{
+			await catalogue.SaveArtist(artist, cancellationToken);
+		}
+
+		await catalogue.SaveAlbumTracks(album.Id, albumTracks, cancellationToken);
+	}
+
+	// The artist and song a title with no album stands for. Null when the provider gives nothing to tell them apart.
+	private static (string ArtistName, string Title)? DescribeSong(ProviderTrack providerTrack)
+	{
+		var parts = providerTrack.Title.Replace(" \u2013 ", " - ").Replace(" \u2014 ", " - ").Split(" - ", 2, StringSplitOptions.TrimEntries);
+		var hasArtistInTitle = parts.Length == 2 && parts[0].Length > 0 && parts[1].Length > 0;
+
+		// An artist with an id is one the provider vouches for; the title may still repeat its name
+		if (providerTrack.Artists.FirstOrDefault(artist => artist.Id is not null) is { } identifiedArtist)
+		{
+			var song = hasArtistInTitle && MatchKey.For(parts[0]) == MatchKey.For(identifiedArtist.Name) ? parts[1] : providerTrack.Title;
+
+			return (identifiedArtist.Name, CleanTitle(song));
+		}
+
+		if (hasArtistInTitle)
+		{
+			return (parts[0], CleanTitle(parts[1]));
+		}
+
+		return providerTrack.Artists.Count > 0 ? (providerTrack.Artists[0].Name, CleanTitle(providerTrack.Title)) : null;
+	}
+
+	private static string CleanTitle(string title)
+	{
+		return UploadNote().Replace(title, "").Trim();
 	}
 
 	private async Task<IReadOnlyList<ProviderTrack>> ResolveAlbumTracks(
@@ -227,15 +423,15 @@ public class ResolveProviderTracksService(
 	{
 		var artists = new List<Artist>();
 
-		foreach (var providerArtist in providerTrack.Artists)
+		foreach (var providerArtist in providerTrack.Artists.Where(providerArtist => providerArtist.Id is not null))
 		{
-			var artist = knownArtists.FirstOrDefault(knownArtist => knownArtist.ExternalIds.Contains(providerArtist.Id));
+			var artist = knownArtists.FirstOrDefault(knownArtist => knownArtist.ExternalIds.Contains(providerArtist.Id!));
 
 			if (artist is null)
 			{
 				var namesakes = knownArtists
 					.Where(knownArtist => MatchKey.For(knownArtist.Name) == MatchKey.For(providerArtist.Name))
-					.Where(knownArtist => knownArtist.ExternalIds.All(externalId => externalId.Provider != providerArtist.Id.Provider))
+					.Where(knownArtist => knownArtist.ExternalIds.All(externalId => externalId.Provider != providerArtist.Id!.Provider))
 					.ToList();
 
 				if (namesakes.Count == 1)
@@ -312,6 +508,12 @@ public class ResolveProviderTracksService(
 		var candidates = sameTitle.Count > 0 ? sameTitle
 			: editionTitle.Count > 0 ? editionTitle
 			: releases;
+
+		return ChooseRelease(candidates);
+	}
+
+	private static ExternalId? ChooseRelease(IReadOnlyList<DiscographyRelease> candidates)
+	{
 		var releasesByTrackCount = candidates.ToLookup(release => release.TrackCount);
 
 		return candidates
@@ -357,12 +559,12 @@ public class ResolveProviderTracksService(
 			.ToList();
 
 		return providerTrack.Artists
-			.Where(providerArtist => !artistExternalIds.Contains(providerArtist.Id))
+			.Where(providerArtist => providerArtist.Id is not null && !artistExternalIds.Contains(providerArtist.Id))
 			.Select(providerArtist => (ProviderArtist: providerArtist, Artist: creditedArtists.FirstOrDefault(artist => MatchKey.For(artist.Name) == MatchKey.For(providerArtist.Name))))
 			.Where(match => match.Artist is not null)
-			.Where(match => match.Artist!.ExternalIds.All(externalId => externalId.Provider != match.ProviderArtist.Id.Provider))
-			.Apply(match => match.Artist!.SetExternalId(match.ProviderArtist.Id))
-			.Apply(match => artistExternalIds.Add(match.ProviderArtist.Id))
+			.Where(match => match.Artist!.ExternalIds.All(externalId => externalId.Provider != match.ProviderArtist.Id!.Provider))
+			.Apply(match => match.Artist!.SetExternalId(match.ProviderArtist.Id!))
+			.Apply(match => artistExternalIds.Add(match.ProviderArtist.Id!))
 			.Select(match => match.Artist!)
 			.ToList();
 	}

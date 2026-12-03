@@ -26,6 +26,7 @@ public class ImportPlaylistServiceTests
 	public ImportPlaylistServiceTests()
 	{
 		_playlists.Setup(playlists => playlists.GetPlaylist(_playlist.Id, It.IsAny<CancellationToken>())).ReturnsAsync(_playlist);
+		_source.SetupGet(source => source.PlaylistProvider).Returns(Provider.SpotifyPlaylist);
 		_source.Setup(source => source.GetItems(RoadTrip, It.IsAny<CancellationToken>())).ReturnsAsync(_sourceItems);
 		_resolve.Setup(resolve => resolve.Run(It.IsAny<IReadOnlyList<ProviderTrack>>(), It.IsAny<CancellationToken>()))
 			.ReturnsAsync((IReadOnlyList<ProviderTrack> tracks, CancellationToken _) => new ResolveProviderTracksResponse(tracks, [], []));
@@ -34,7 +35,7 @@ public class ImportPlaylistServiceTests
 
 	private ImportPlaylistService Import()
 	{
-		return new ImportPlaylistService(_source.Object, _playlists.Object, _resolve.Object, _time.Object, NullLogger<ImportPlaylistService>.Instance);
+		return new ImportPlaylistService([_source.Object], _playlists.Object, _resolve.Object, _time.Object, NullLogger<ImportPlaylistService>.Instance);
 	}
 
 	[Fact]
@@ -123,6 +124,17 @@ public class ImportPlaylistServiceTests
 		var result = await Import().Run(PlaylistId.New(), onlyWhenChanged: false, CancellationToken.None);
 
 		Assert.IsType<UnableToFindPlaylistError>(Assert.Single(result.GetLeft));
+	}
+
+	[Fact]
+	public async Task Returns_an_error_when_nothing_reads_the_playlists_provider()
+	{
+		_source.SetupGet(source => source.PlaylistProvider).Returns(Provider.YouTubePlaylist);
+
+		var result = await Import().Run(_playlist.Id, onlyWhenChanged: false, CancellationToken.None);
+
+		Assert.IsType<UnableToReadPlaylistItemsFromSourceError>(Assert.Single(result.GetLeft));
+		_source.Verify(source => source.GetItems(It.IsAny<ExternalId>(), It.IsAny<CancellationToken>()), Times.Never);
 	}
 
 	[Fact]

@@ -136,6 +136,28 @@ public partial class MusicBrainzDiscographySource(IMusicBrainzClient client, IOp
 		return recordings;
 	}
 
+	public async Task<IReadOnlyList<DiscographyRecordingMatch>> SearchRecordings(string artistName, string title, CancellationToken ct)
+	{
+		var query = $"recording:\"{EscapePhrase(title)}\" AND artist:\"{EscapePhrase(artistName)}\" AND status:official";
+
+		return (await client.SearchRecordings(query, _searchSize, 0, ct))
+			.Select(recording => new DiscographyRecordingMatch(
+				new MusicBrainzRecordingId(recording.Id),
+				recording.Title ?? "",
+				(recording.ArtistCredit ?? []).SelectMany(credit => new[] { credit.Name, credit.Artist.Name }).Distinct().ToList(),
+				recording.Score ?? 0,
+				(recording.Releases ?? [])
+					.Select(release => new DiscographyRelease(new MusicBrainzReleaseId(release.Id), release.Title, release.Status == OfficialStatus, release.Date, release.TrackCount()))
+					.ToList()))
+			.ToList();
+	}
+
+	// Inside a quoted phrase only the quote and the backslash need escaping
+	private static string EscapePhrase(string text)
+	{
+		return text.Replace("\\", "\\\\").Replace("\"", "\\\"");
+	}
+
 	public Task<DiscographyArtist?> GetArtist(ExternalId id, CancellationToken ct)
 	{
 		return id switch

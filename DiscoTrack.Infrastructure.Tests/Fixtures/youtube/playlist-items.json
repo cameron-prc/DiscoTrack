@@ -1,0 +1,36 @@
+{
+  "kind": "youtube#playlistItemListResponse",
+  "etag": "etag-items",
+  "nextPageToken": "page-2",
+  "pageInfo": { "totalResults": 3, "resultsPerPage": 50 },
+  "items": [
+    {
+      "kind": "youtube#playlistItem",
+      "id": "item-1",
+      "snippet": {
+        "publishedAt": "2026-07-06T07:10:05Z",
+        "channelId": "UCexampleListener000000001",
+        "title": "Example Band - First Song (Official Video)",
+        "position": 0,
+        "channelTitle": "Example Listener",
+        "playlistId": "PLexampleRoadTrip0001",
+        "resourceId": { "kind": "youtube#video", "videoId": "vid00000001" },
+        "videoOwnerChannelTitle": "Example Records",
+        "videoOwnerChannelId": "UCexampleRecords0000000001"
+      }
+    },
+    {
+      "kind": "youtube#playlistItem",
+      "id": "item-2",
+      "snippet": {
+        "publishedAt": "2026-07-07T07:10:05Z",
+        "channelId": "UCexampleListener000000001",
+        "title": "Deleted video",
+        "position": 1,
+        "channelTitle": "Example Listener",
+        "playlistId": "PLexampleRoadTrip0001",
+        "resourceId": { "kind": "youtube#video", "videoId": "vid00000002" }
+      }
+    }
+  ]
+}

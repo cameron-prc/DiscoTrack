@@ -209,6 +209,9 @@ internal static class Extensions
 			Provider.SpotifyTrack => new SpotifyTrackId(value),
 			Provider.Isrc => new Isrc(value),
 			Provider.SpotifyPlaylist => new SpotifyPlaylistId(value),
+			Provider.YouTubePlaylist => new YouTubePlaylistId(value),
+			Provider.YouTubeVideo => new YouTubeVideoId(value),
+			Provider.YouTubeChannel => new YouTubeChannelId(value),
 			_ => throw new ArgumentOutOfRangeException(nameof(provider), provider, null),
 		};
 	}

@@ -93,7 +93,7 @@ public class SqliteListenHistory(IOptions<SqliteOptions> options) : IListenHisto
 					DurationMs = play.DurationMs,
 					DiscNumber = play.DiscNumber,
 					TrackNumber = play.TrackNumber,
-					Artists = artists[play.Id].Select(artist => new ProviderArtist(ToExternalId(artist.Provider, artist.Value), artist.Name)).ToList(),
+					Artists = artists[play.Id].Select(artist => new ProviderArtist(artist.Provider is null || artist.Value is null ? null : ToExternalId(artist.Provider, artist.Value), artist.Name)).ToList(),
 					AlbumId = play.AlbumProvider is null || play.AlbumValue is null ? null : ToExternalId(play.AlbumProvider, play.AlbumValue),
 					AlbumTitle = play.AlbumTitle,
 				},
@@ -139,8 +139,8 @@ public class SqliteListenHistory(IOptions<SqliteOptions> options) : IListenHisto
 		{
 			PlayId = playId.ToString(),
 			Position = position,
-			Provider = artist.Id.Provider.ToString(),
-			Value = artist.Id.Value,
+			Provider = artist.Id?.Provider.ToString(),
+			Value = artist.Id?.Value,
 			Name = artist.Name,
 		};
 	}
@@ -165,8 +165,8 @@ public class SqliteListenHistory(IOptions<SqliteOptions> options) : IListenHisto
 	{
 		public string PlayId { get; init; } = "";
 		public int Position { get; init; }
-		public string Provider { get; init; } = "";
-		public string Value { get; init; } = "";
+		public string? Provider { get; init; }
+		public string? Value { get; init; }
 		public string Name { get; init; } = "";
 	}
 }

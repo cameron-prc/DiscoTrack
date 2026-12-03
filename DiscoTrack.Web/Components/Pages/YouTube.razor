@@ -1,0 +1,13 @@
+@page "/youtube"
+@rendermode InteractiveServer
+
+<PageTitle>YouTube</PageTitle>
+
+<h1>YouTube</h1>
+
+<ProviderConnectionPanel Name="YouTube" Failure="@Failure" />
+
+@code {
+	[SupplyParameterFromQuery(Name = "failure")]
+	public string? Failure { get; set; }
+}

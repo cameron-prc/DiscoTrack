@@ -5,6 +5,7 @@ using DiscoTrack.Infrastructure.Catalogue;
 using DiscoTrack.Infrastructure.Clients.MusicBrainz;
 using DiscoTrack.Infrastructure.Clients.Spotify;
 using DiscoTrack.Infrastructure.Clients.Subsonic;
+using DiscoTrack.Infrastructure.Clients.YouTube;
 using DiscoTrack.Infrastructure.Connections;
 using DiscoTrack.Infrastructure.Discography;
 using DiscoTrack.Infrastructure.Jobs;
@@ -92,12 +93,34 @@ public static class DependencyInjection
 		services.AddOptions<SpotifyOptions>()
 			.Bind(configuration.GetSection(SpotifyOptions.Section));
 		services.TryAddSingleton(TimeProvider.System);
-		services.AddSingleton<IPendingAuthorisations, PendingAuthorisations>();
+		services.TryAddSingleton<IPendingAuthorisations, PendingAuthorisations>();
 		services.AddHttpClient<ISpotifyAccountsClient, SpotifyAccountsClient>((provider, http) =>
 			http.BaseAddress = new Uri(provider.GetRequiredService<IOptions<SpotifyOptions>>().Value.AccountsBaseUrl.TrimEnd('/') + "/"));
 		services.AddScoped<ISpotifyAccessTokens, SpotifyAccessTokens>();
 		services.AddTransient<SpotifyAuthorisationHandler>();
 		services.AddScoped<IProviderConnection, SpotifyConnection>();
+		return services;
+	}
+
+	public static IServiceCollection AddYouTubeConnection(this IServiceCollection services, IConfiguration configuration)
+	{
+		services.AddOptions<YouTubeOptions>()
+			.Bind(configuration.GetSection(YouTubeOptions.Section));
+		services.TryAddSingleton(TimeProvider.System);
+		services.TryAddSingleton<IPendingAuthorisations, PendingAuthorisations>();
+		services.AddHttpClient<IGoogleAccountsClient, GoogleAccountsClient>();
+		services.AddScoped<IYouTubeAccessTokens, YouTubeAccessTokens>();
+		services.AddTransient<YouTubeAuthorisationHandler>();
+		services.AddScoped<IProviderConnection, YouTubeConnection>();
+		return services;
+	}
+
+	public static IServiceCollection AddYouTubePlaylistSource(this IServiceCollection services)
+	{
+		services.AddHttpClient<IYouTubeClient, YouTubeClient>((provider, http) =>
+				http.BaseAddress = new Uri(provider.GetRequiredService<IOptions<YouTubeOptions>>().Value.ApiBaseUrl.TrimEnd('/') + "/"))
+			.AddHttpMessageHandler<YouTubeAuthorisationHandler>();
+		services.AddScoped<IPlaylistSource, YouTubePlaylistSource>();
 		return services;
 	}
 

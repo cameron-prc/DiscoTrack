@@ -1,0 +1,81 @@
+{
+  "created": "2026-11-27T03:22:12.677Z",
+  "count": 95,
+  "offset": 0,
+  "recordings": [
+    {
+      "id": "36c7fc56-1a5d-4b43-9296-cd4cc7b9a1ed",
+      "score": 100,
+      "title": "Schism",
+      "length": 512000,
+      "artist-credit": [
+        {
+          "name": "Tool",
+          "artist": {
+            "id": "66fc5bf8-daa4-4241-b378-9bc9077939d2",
+            "name": "Tool"
+          }
+        }
+      ],
+      "releases": [
+        {
+          "id": "2a5be2a0-116b-4924-9cfb-86b7de377c43",
+          "title": "2001-08-11: Community Theater, Berkeley, CA, USA",
+          "status": "Bootleg",
+          "track-count": 12,
+          "media": [
+            {
+              "position": 1,
+              "track-count": 12,
+              "track": [
+                {
+                  "id": "37a408d1-af9c-3ce0-a0bf-bc8e2fd99cca",
+                  "number": "5",
+                  "title": "Schism",
+                  "length": 512000
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d5b7cedc-cee0-4d99-bf63-345de3d71ac2",
+      "score": 100,
+      "title": "Schism",
+      "length": 540746,
+      "artist-credit": [
+        {
+          "name": "Tool",
+          "artist": {
+            "id": "66fc5bf8-daa4-4241-b378-9bc9077939d2",
+            "name": "Tool"
+          }
+        }
+      ],
+      "releases": [
+        {
+          "id": "0b923a79-e883-4cb5-9790-8973d1bfc51f",
+          "title": "2002-04-24: Entertainment Centre, Sydney, Australia",
+          "status": "Bootleg",
+          "track-count": 13,
+          "media": [
+            {
+              "position": 1,
+              "track-count": 13,
+              "track": [
+                {
+                  "id": "3af3faf2-c75c-374f-9036-2bcd33405883",
+                  "number": "7",
+                  "title": "Schism",
+                  "length": 540746
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

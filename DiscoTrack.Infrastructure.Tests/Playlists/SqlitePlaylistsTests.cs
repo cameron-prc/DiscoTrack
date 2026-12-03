@@ -144,6 +144,25 @@ public sealed class SqlitePlaylistsTests : IDisposable
 	}
 
 	[Fact]
+	public async Task ReplaceItems_round_trips_an_artist_the_provider_gives_no_id_for()
+	{
+		var playlist = Playlist("pl-videos", "Videos");
+		await _playlists.SavePlaylist(playlist, CancellationToken.None);
+		var item = new PlaylistItem(1, null, new ProviderTrack
+		{
+			Id = new YouTubeVideoId("yt-genesis"),
+			Title = "Pendulum - Genesis",
+			Artists = [new ProviderArtist(null, "PendulumVEVO"), new ProviderArtist(new YouTubeChannelId("ch-pendulum"), "Pendulum")],
+		});
+
+		await _playlists.ReplaceItems(playlist.Id, [item], CancellationToken.None);
+
+		var stored = Assert.Single(await _playlists.GetItems(playlist.Id, CancellationToken.None));
+		Assert.Equal(new YouTubeVideoId("yt-genesis"), stored.Track.Id);
+		Assert.Equal([new ProviderArtist(null, "PendulumVEVO"), new ProviderArtist(new YouTubeChannelId("ch-pendulum"), "Pendulum")], stored.Track.Artists);
+	}
+
+	[Fact]
 	public async Task ReplaceItems_leaves_only_the_given_items()
 	{
 		var playlist = Playlist("pl-road-trip", "Road Trip");

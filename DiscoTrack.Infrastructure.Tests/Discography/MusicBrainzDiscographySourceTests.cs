@@ -242,6 +242,48 @@ public class MusicBrainzDiscographySourceTests
 	}
 
 	[Fact]
+	public async Task SearchRecordings_asks_for_official_recordings_of_that_title_by_that_artist_and_maps_the_matches()
+	{
+		_client.Setup(client => client.SearchRecordings("recording:\"Schism\" AND artist:\"Tool\" AND status:official", 25, 0, It.IsAny<CancellationToken>()))
+			.ReturnsAsync(
+			[
+				new Recording
+				{
+					Id = "rec-schism", Title = "Schism", Score = 100,
+					ArtistCredit = [new ArtistCredit { Name = "TOOL", Artist = Tool }],
+					Releases = [Browsed("rel-lateralus-cd", "Official", "2001-05-14", 13), Browsed("rel-bootleg", "Bootleg", null, 12)],
+				},
+				new Recording { Id = "rec-bare" },
+			]);
+
+		var matches = await Source().SearchRecordings("Tool", "Schism", CancellationToken.None);
+
+		Assert.Equal(2, matches.Count);
+		Assert.Equal(new MusicBrainzRecordingId("rec-schism"), matches[0].RecordingId);
+		Assert.Equal(("Schism", 100), (matches[0].Title, matches[0].Score));
+		Assert.Equal(["TOOL", "Tool"], matches[0].ArtistNames);
+		Assert.Equal(
+			[
+				new DiscographyRelease(new MusicBrainzReleaseId("rel-lateralus-cd"), "Lateralus", true, "2001-05-14", 13),
+				new DiscographyRelease(new MusicBrainzReleaseId("rel-bootleg"), "Lateralus", false, null, 12),
+			],
+			matches[0].Releases);
+		Assert.Equal(("", 0), (matches[1].Title, matches[1].Score));
+		Assert.Empty(matches[1].ArtistNames);
+		Assert.Empty(matches[1].Releases);
+	}
+
+	[Fact]
+	public async Task SearchRecordings_escapes_quotes_and_backslashes_in_the_phrases()
+	{
+		_client.Setup(client => client.SearchRecordings(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+
+		await Source().SearchRecordings("AC\\DC", "The \"Song\"", CancellationToken.None);
+
+		_client.Verify(client => client.SearchRecordings("recording:\"The \\\"Song\\\"\" AND artist:\"AC\\\\DC\" AND status:official", 25, 0, It.IsAny<CancellationToken>()), Times.Once);
+	}
+
+	[Fact]
 	public async Task FindRecordings_reads_no_more_recordings_than_the_limit()
 	{
 		_client.Setup(client => client.GetRecordingsByIsrc("USVR10100102", It.IsAny<CancellationToken>()))

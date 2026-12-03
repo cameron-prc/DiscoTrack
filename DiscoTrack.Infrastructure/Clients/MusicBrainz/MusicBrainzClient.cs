@@ -94,6 +94,13 @@ public class MusicBrainzClient(HttpClient http) : IMusicBrainzClient
 		return response?.Artists ?? [];
 	}
 
+	public async Task<IReadOnlyList<Recording>> SearchRecordings(string query, int limit, int offset, CancellationToken ct)
+	{
+		var response = await Get<RecordingSearchResponse>(BuildSearchUrl(MusicBrainzRoutes.Recording, query, limit, offset), ct);
+
+		return response?.Recordings ?? [];
+	}
+
 	private async Task<T?> Get<T>(string url, CancellationToken ct) where T : class
 	{
 		using var response = await http.GetAsync(url, ct);

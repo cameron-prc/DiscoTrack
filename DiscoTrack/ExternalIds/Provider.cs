@@ -12,4 +12,7 @@ public enum Provider
 	SpotifyTrack,
 	Isrc,
 	SpotifyPlaylist,
+	YouTubePlaylist,
+	YouTubeVideo,
+	YouTubeChannel,
 }

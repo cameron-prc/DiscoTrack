@@ -3,14 +3,16 @@ using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Playlists.SyncPlaylists;
 
-public class SyncPlaylistsService(IPlaylistSource source, IPlaylists playlists, TimeProvider timeProvider, ILogger<SyncPlaylistsService> logger) : ISyncPlaylistsService
+public class SyncPlaylistsService(IEnumerable<IPlaylistSource> sources, IPlaylists playlists, TimeProvider timeProvider, ILogger<SyncPlaylistsService> logger) : ISyncPlaylistsService
 {
 	/// <summary>
 	/// <para>Refreshes what describes each tracked playlist of the source, not its items. Playlists are only ever added by a person; none is added here.</para>
-	/// <para>A playlist the source no longer has is marked removed and kept; it is unmarked if the source has it again.</para>
+	/// <para>A playlist its source no longer has is marked removed and kept; it is unmarked if the source has it again.</para>
+	/// <para>A playlist of a provider no source reads is left alone.</para>
 	/// </summary>
 	public async Task<Either<IList<ISyncPlaylistsError>, SyncPlaylistsResponse>> Run(CancellationToken cancellationToken)
 	{
+		var sourcesByProvider = sources.ToDictionary(source => source.PlaylistProvider);
 		IReadOnlyList<Playlist> trackedPlaylists;
 		var changedPlaylists = new List<Playlist>();
 		var removedPlaylists = new List<Playlist>();
@@ -18,7 +20,7 @@ public class SyncPlaylistsService(IPlaylistSource source, IPlaylists playlists, 
 		try
 		{
 			trackedPlaylists = (await playlists.GetPlaylists(cancellationToken))
-				.Where(playlist => playlist.Tracked && playlist.ExternalId.Provider == source.PlaylistProvider)
+				.Where(playlist => playlist.Tracked && sourcesByProvider.ContainsKey(playlist.ExternalId.Provider))
 				.ToList();
 		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
@@ -30,7 +32,7 @@ public class SyncPlaylistsService(IPlaylistSource source, IPlaylists playlists, 
 		{
 			foreach (var playlist in trackedPlaylists)
 			{
-				var providerPlaylist = await source.GetPlaylist(playlist.ExternalId, cancellationToken);
+				var providerPlaylist = await sourcesByProvider[playlist.ExternalId.Provider].GetPlaylist(playlist.ExternalId, cancellationToken);
 
 				if (providerPlaylist is null)
 				{

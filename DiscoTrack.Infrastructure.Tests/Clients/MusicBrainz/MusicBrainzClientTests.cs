@@ -357,6 +357,38 @@ public class MusicBrainzClientTests
 	}
 
 	[Fact]
+	public async Task SearchRecordings_requests_the_given_query()
+	{
+		_http.WhenPathContains("recording?", Fixtures.Read("musicbrainz/recording-search.json"));
+
+		await Client().SearchRecordings("recording:\"Schism\" AND artist:\"Tool\"", 25, 0, CancellationToken.None);
+
+		var request = _http.Requests.Single().RequestUri!;
+		Assert.Equal("/ws/2/recording", request.AbsolutePath);
+		Assert.Equal("recording:\"Schism\" AND artist:\"Tool\"", HttpUtility.ParseQueryString(request.Query)["query"]);
+	}
+
+	[Fact]
+	public async Task SearchRecordings_returns_the_matches_with_their_score_credits_and_releases()
+	{
+		_http.WhenPathContains("recording?", Fixtures.Read("musicbrainz/recording-search.json"));
+
+		var recordings = await Client().SearchRecordings("recording:\"Schism\" AND artist:\"Tool\"", 25, 0, CancellationToken.None);
+
+		Assert.Equal(2, recordings.Count);
+		var recording = recordings[0];
+		Assert.Equal("36c7fc56-1a5d-4b43-9296-cd4cc7b9a1ed", recording.Id);
+		Assert.Equal(100, recording.Score);
+		Assert.Equal("Schism", recording.Title);
+		Assert.Equal(ToolId, Assert.Single(recording.ArtistCredit!).Artist.Id);
+		var release = recording.Releases![0];
+		Assert.Equal("2a5be2a0-116b-4924-9cfb-86b7de377c43", release.Id);
+		Assert.Equal("2001-08-11: Community Theater, Berkeley, CA, USA", release.Title);
+		Assert.Equal("Bootleg", release.Status);
+		Assert.Equal(12, Assert.Single(release.Media!).TrackCount);
+	}
+
+	[Fact]
 	public async Task SearchArtists_requests_the_given_query_limit_and_offset()
 	{
 		_http.WhenPathContains("artist?", Fixtures.Read("musicbrainz/artist-search.json"));

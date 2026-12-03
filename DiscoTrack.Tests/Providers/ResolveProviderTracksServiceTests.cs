@@ -52,6 +52,9 @@ public class ResolveProviderTracksServiceTests
 			});
 		_source.Setup(source => source.FindLinkedReleases(It.IsAny<ExternalId>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
 		_source.Setup(source => source.FindRecordings(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+		_source.Setup(source => source.SearchRecordings(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+		_catalogue.Setup(catalogue => catalogue.FindTrackAlbums(It.IsAny<IReadOnlyCollection<ExternalId>>(), It.IsAny<CancellationToken>()))
+			.ReturnsAsync(new Dictionary<ExternalId, AlbumId>());
 		_source.SetupGet(source => source.ReleaseProvider).Returns(Provider.MusicBrainzRelease);
 		_source.SetupGet(source => source.ReleaseGroupProvider).Returns(Provider.MusicBrainzReleaseGroup);
 		_source.SetupGet(source => source.ArtistProvider).Returns(Provider.MusicBrainzArtist);
@@ -323,14 +326,128 @@ public class ResolveProviderTracksServiceTests
 	}
 
 	[Fact]
-	public async Task Leaves_a_track_without_an_album_unresolved_without_asking_the_discography()
+	public async Task Resolves_a_track_with_no_album_that_a_catalogue_track_already_holds_without_looking_further()
 	{
-		var listed = Listed("sp-genesis", "Genesis", 1, 1) with { AlbumId = null };
+		var video = Video("yt-genesis", "Pendulum - Genesis");
+		_catalogue.Setup(catalogue => catalogue.FindTrackAlbums(It.IsAny<IReadOnlyCollection<ExternalId>>(), It.IsAny<CancellationToken>()))
+			.ReturnsAsync(new Dictionary<ExternalId, AlbumId> { [video.Id] = AlbumId.New() });
 
-		var response = (await Resolve().Run([listed], CancellationToken.None)).GetRight;
+		var response = (await Resolve().Run([video], CancellationToken.None)).GetRight;
 
-		Assert.Equal([listed], response.UnresolvedTracks);
-		_source.Verify(source => source.FindLinkedReleases(It.IsAny<ExternalId>(), It.IsAny<CancellationToken>()), Times.Never);
+		Assert.Equal([video], response.ResolvedTracks);
+		_source.Verify(source => source.SearchRecordings(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+		_catalogue.Verify(catalogue => catalogue.SaveAlbumTracks(It.IsAny<AlbumId>(), It.IsAny<IReadOnlyList<Track>>(), It.IsAny<CancellationToken>()), Times.Never);
+	}
+
+	[Fact]
+	public async Task Gives_a_track_with_no_album_to_the_catalogue_track_of_the_same_title_by_an_artist_of_the_same_name()
+	{
+		var album = new Album { ExternalIds = [ImmersionRelease], Title = "Immersion", Year = 2010, Artists = [new AlbumArtist { Artist = _pendulum, Position = 1 }] };
+		_albums.Add(album);
+		var genesis = Track(album.Id, 1, 1, "Genesis", _pendulum);
+		_tracks[album.Id] = [genesis, Track(album.Id, 1, 2, "Salt in the Wounds", _pendulum)];
+		var video = Video("yt-genesis", "Pendulum - Genesis (Official Video)", new ProviderArtist(new YouTubeChannelId("ch-pendulum"), "Pendulum"));
+
+		var response = (await Resolve().Run([video], CancellationToken.None)).GetRight;
+
+		Assert.Equal([video], response.ResolvedTracks);
+		Assert.Equal([new YouTubeVideoId("yt-genesis")], genesis.ExternalIds);
+		Assert.Contains(new YouTubeChannelId("ch-pendulum"), _pendulum.ExternalIds);
+		Assert.Empty(response.CreatedAlbums);
+		_source.Verify(source => source.SearchRecordings(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+	}
+
+	[Fact]
+	public async Task Puts_a_track_with_no_album_on_a_release_of_the_recording_the_discography_matches_strongly()
+	{
+		SetupRecordingSearch("Pendulum", "Genesis", new DiscographyRecordingMatch(
+			new MusicBrainzRecordingId("rec-genesis"),
+			"Genesis",
+			["Pendulum"],
+			100,
+			[new DiscographyRelease(new MusicBrainzReleaseId("rel-reissue"), "Immersion", true, "2011-01-25", 15), new DiscographyRelease(ImmersionRelease, "Immersion", true, "2010-05-21", 15)]));
+		var video = Video("yt-genesis", "Pendulum - Genesis");
+
+		var response = (await Resolve().Run([video], CancellationToken.None)).GetRight;
+
+		Assert.Equal([video], response.ResolvedTracks);
+		var album = Assert.Single(response.CreatedAlbums);
+		Assert.Equal([ImmersionRelease], album.ExternalIds);
+		Assert.False(album.Tracked);
+		Assert.Equal([new MusicBrainzRecordingId("rec-genesis"), new YouTubeVideoId("yt-genesis")], _tracks[album.Id][0].ExternalIds);
+		Assert.Equal([new MusicBrainzRecordingId("rec-self")], _tracks[album.Id][1].ExternalIds);
+	}
+
+	[Theory]
+	[InlineData(89, "Genesis", "Pendulum")]
+	[InlineData(100, "Genesis (live)", "Pendulum")]
+	[InlineData(100, "Genesis", "Pendulum Tribute Band")]
+	public async Task Leaves_a_track_with_no_album_unresolved_and_creates_nothing_when_the_match_is_not_strong(int score, string title, string artistName)
+	{
+		SetupRecordingSearch("Pendulum", "Genesis", new DiscographyRecordingMatch(
+			new MusicBrainzRecordingId("rec-genesis"), title, [artistName], score, [new DiscographyRelease(ImmersionRelease, "Immersion", true, "2010-05-21", 15)]));
+		var video = Video("yt-genesis", "Pendulum - Genesis");
+
+		var response = (await Resolve().Run([video], CancellationToken.None)).GetRight;
+
+		Assert.Equal([video], response.UnresolvedTracks);
+		Assert.Empty(response.CreatedAlbums);
+		Assert.Empty(_savedAlbums);
+		Assert.Empty(_savedArtists);
+	}
+
+	[Theory]
+	[InlineData("Pendulum - Genesis [Official Audio]", "Genesis")]
+	[InlineData("Pendulum \u2013 Genesis (Lyrics)", "Genesis")]
+	[InlineData("Pendulum - Genesis (Official Music Video) [HD]", "Genesis")]
+	[InlineData("Pendulum - Genesis (Live at Brixton)", "Genesis (Live at Brixton)")]
+	[InlineData("Pendulum - Self vs Self - Remix", "Self vs Self - Remix")]
+	public async Task Reads_the_artist_and_song_from_a_title_and_drops_notes_about_the_upload(string videoTitle, string expectedTitle)
+	{
+		await Resolve().Run([Video("yt-video", videoTitle)], CancellationToken.None);
+
+		_source.Verify(source => source.SearchRecordings("Pendulum", expectedTitle, It.IsAny<CancellationToken>()), Times.Once);
+	}
+
+	[Fact]
+	public async Task Takes_the_named_uploader_as_the_artist_when_the_title_names_none_and_gives_it_no_id()
+	{
+		var album = new Album { ExternalIds = [ImmersionRelease], Title = "Immersion", Year = 2010, Artists = [new AlbumArtist { Artist = _pendulum, Position = 1 }] };
+		_albums.Add(album);
+		_tracks[album.Id] = [Track(album.Id, 1, 1, "Genesis", _pendulum)];
+		var video = Video("yt-genesis", "Genesis", new ProviderArtist(null, "Pendulum"));
+
+		var response = (await Resolve().Run([video], CancellationToken.None)).GetRight;
+
+		Assert.Equal([video], response.ResolvedTracks);
+		Assert.Equal([new MusicBrainzArtistId("mb-pendulum")], _pendulum.ExternalIds);
+		Assert.Empty(_savedArtists);
+	}
+
+	[Fact]
+	public async Task Leaves_a_track_with_no_album_unresolved_without_searching_when_nothing_names_an_artist()
+	{
+		var video = Video("yt-genesis", "Genesis");
+
+		var response = (await Resolve().Run([video], CancellationToken.None)).GetRight;
+
+		Assert.Equal([video], response.UnresolvedTracks);
+		_source.Verify(source => source.SearchRecordings(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+	}
+
+	[Fact]
+	public async Task Carries_on_with_the_next_track_when_one_with_no_album_fails()
+	{
+		_source.Setup(source => source.SearchRecordings("Broken", It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("busy"));
+		SetupRecordingSearch("Pendulum", "Genesis", new DiscographyRecordingMatch(
+			new MusicBrainzRecordingId("rec-genesis"), "Genesis", ["Pendulum"], 100, [new DiscographyRelease(ImmersionRelease, "Immersion", true, "2010-05-21", 15)]));
+		var failing = Video("yt-broken", "Broken - Song");
+		var video = Video("yt-genesis", "Pendulum - Genesis");
+
+		var response = (await Resolve().Run([failing, video], CancellationToken.None)).GetRight;
+
+		Assert.Equal([video], response.ResolvedTracks);
+		Assert.Equal([failing], response.UnresolvedTracks);
 	}
 
 	[Fact]
@@ -508,6 +625,16 @@ public class ResolveProviderTracksServiceTests
 		_source.Setup(source => source.FindLinkedReleases(It.IsAny<ExternalId>(), It.IsAny<CancellationToken>())).ThrowsAsync(new OperationCanceledException());
 
 		await Assert.ThrowsAsync<OperationCanceledException>(() => Resolve().Run([Listed("sp-genesis", "Genesis", 1, 1)], CancellationToken.None));
+	}
+
+	private void SetupRecordingSearch(string artistName, string title, params DiscographyRecordingMatch[] matches)
+	{
+		_source.Setup(source => source.SearchRecordings(artistName, title, It.IsAny<CancellationToken>())).ReturnsAsync(matches);
+	}
+
+	private static ProviderTrack Video(string videoId, string title, params ProviderArtist[] artists)
+	{
+		return new ProviderTrack { Id = new YouTubeVideoId(videoId), Title = title, Artists = artists };
 	}
 
 	private void SetupRecordingReleases(params DiscographyRelease[] releases)
