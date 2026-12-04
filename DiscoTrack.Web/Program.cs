@@ -25,7 +25,7 @@ builder.Services
 	.AddYouTubePlaylistSource()
 	.AddSqlitePlaylists()
 	.AddJobs()
-	.AddInMemoryJobQueue()
+	.AddSqliteJobQueue()
 	.AddJobBackgroundService();
 
 var app = builder.Build();

@@ -12,10 +12,12 @@ public class JobRunner : IJobRunner
 	private readonly ISyncListenHistoryJobHandler _syncListenHistoryJobHandler;
 	private readonly ISyncPlaylistsJobHandler _syncPlaylistsJobHandler;
 	private readonly ISyncPlaylistJobHandler _syncPlaylistJobHandler;
+	private readonly TimeProvider _timeProvider;
 	private readonly ILogger<JobRunner> _logger;
 
-	public JobRunner(ISyncLibraryHandler syncLibraryHandler, ISyncAlbumWithDiscographyJobHandler syncAlbumWithDiscographyJobHandler, ISyncArtistWithDiscographyJobHandler syncArtistWithDiscographyJobHandler, ISyncAllArtistsWithDiscographyJobHandler syncAllArtistsWithDiscographyJobHandler, ISyncListenHistoryJobHandler syncListenHistoryJobHandler, ISyncPlaylistsJobHandler syncPlaylistsJobHandler, ISyncPlaylistJobHandler syncPlaylistJobHandler, ILogger<JobRunner> logger)
+	public JobRunner(ISyncLibraryHandler syncLibraryHandler, ISyncAlbumWithDiscographyJobHandler syncAlbumWithDiscographyJobHandler, ISyncArtistWithDiscographyJobHandler syncArtistWithDiscographyJobHandler, ISyncAllArtistsWithDiscographyJobHandler syncAllArtistsWithDiscographyJobHandler, ISyncListenHistoryJobHandler syncListenHistoryJobHandler, ISyncPlaylistsJobHandler syncPlaylistsJobHandler, ISyncPlaylistJobHandler syncPlaylistJobHandler, TimeProvider timeProvider, ILogger<JobRunner> logger)
 	{
+		_timeProvider = timeProvider;
 		_syncLibraryHandler = syncLibraryHandler;
 		_syncAlbumWithDiscographyJobHandler = syncAlbumWithDiscographyJobHandler;
 		_syncArtistWithDiscographyJobHandler = syncArtistWithDiscographyJobHandler;
@@ -39,13 +41,20 @@ public class JobRunner : IJobRunner
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
-			job.MarkAsCancelled();
-			_logger.LogWarning("{JobType} job {JobId} cancelled", job.Type, job.Id);
+			job.MarkAsInterrupted();
+			_logger.LogWarning("{JobType} job {JobId} stopped part way and will start again", job.Type, job.Id);
+		}
+		catch (JobRetryException exception) when (job.Attempts < JobRetryPolicy.MaxAttempts)
+		{
+			var delay = JobRetryPolicy.DelayAfter(job.Attempts);
+
+			job.MarkForRetry(_timeProvider.GetUtcNow().UtcDateTime + delay, exception.Message);
+			_logger.LogWarning("{JobType} job {JobId} failed on attempt {Attempts} and will run again in {Delay}: {Message}", job.Type, job.Id, job.Attempts, delay, exception.Message);
 		}
 		catch (Exception exception)
 		{
-			job.MarkAsFailed();
-			_logger.LogError(exception, "{JobType} job {JobId} failed", job.Type, job.Id);
+			job.MarkAsFailed(exception.Message);
+			_logger.LogError(exception, "{JobType} job {JobId} failed after {Attempts} attempts", job.Type, job.Id, job.Attempts);
 		}
 	}
 

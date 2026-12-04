@@ -88,17 +88,18 @@ public class DependencyInjectionTests
 	}
 
 	[Fact]
-	public void AddInMemoryJobQueue_shares_one_queue_across_scopes()
+	public void AddSqliteJobQueue_shares_one_queue_across_scopes()
 	{
 		using var provider = new ServiceCollection()
-			.AddInMemoryJobQueue()
+			.AddSingleton(Options.Create(new SqliteOptions { ConnectionString = "Data Source=:memory:" }))
+			.AddSqliteJobQueue()
 			.BuildServiceProvider();
 		using var first = provider.CreateScope();
 		using var second = provider.CreateScope();
 
 		var queue = first.ServiceProvider.GetRequiredService<IJobQueue>();
 
-		Assert.IsType<InMemoryJobQueue>(queue);
+		Assert.IsType<SqliteJobQueue>(queue);
 		Assert.Same(queue, second.ServiceProvider.GetRequiredService<IJobQueue>());
 	}
 

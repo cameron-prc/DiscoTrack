@@ -1,5 +1,6 @@
 using DiscoTrack.Albums;
 using DiscoTrack.Artists;
+using DiscoTrack.ExternalIds;
 using DiscoTrack.Jobs;
 using DiscoTrack.Jobs.JobHandlers;
 using DiscoTrack.Playlists;
@@ -16,11 +17,19 @@ public class JobRunnerTests
 	private readonly Mock<ISyncAllArtistsWithDiscographyJobHandler> _allArtistsDiscographyHandler = new();
 	private readonly Mock<ISyncListenHistoryJobHandler> _listenHistoryHandler = new();
 	private readonly Mock<ISyncPlaylistsJobHandler> _playlistsHandler = new();
+	private static readonly DateTimeOffset Now = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
+
 	private readonly Mock<ISyncPlaylistJobHandler> _playlistHandler = new();
+	private readonly Mock<TimeProvider> _time = new();
+
+	public JobRunnerTests()
+	{
+		_time.Setup(time => time.GetUtcNow()).Returns(Now);
+	}
 
 	private JobRunner Runner()
 	{
-		return new JobRunner(_handler.Object, _discographyHandler.Object, _artistDiscographyHandler.Object, _allArtistsDiscographyHandler.Object, _listenHistoryHandler.Object, _playlistsHandler.Object, _playlistHandler.Object, NullLogger<JobRunner>.Instance);
+		return new JobRunner(_handler.Object, _discographyHandler.Object, _artistDiscographyHandler.Object, _allArtistsDiscographyHandler.Object, _listenHistoryHandler.Object, _playlistsHandler.Object, _playlistHandler.Object, _time.Object, NullLogger<JobRunner>.Instance);
 	}
 
 	[Fact]
@@ -106,12 +115,12 @@ public class JobRunnerTests
 	[Fact]
 	public async Task Runs_the_sync_playlist_handler_with_the_jobs_playlist_id()
 	{
-		var playlistId = PlaylistId.New();
+		var playlist = new Playlist { ExternalId = new SpotifyPlaylistId("pl-road-trip"), Name = "Road Trip" };
 		using var cts = new CancellationTokenSource();
 
-		await Runner().Start(new Job(JobType.SyncPlaylist, playlistId), cts.Token);
+		await Runner().Start(new Job(JobType.SyncPlaylist, playlist), cts.Token);
 
-		_playlistHandler.Verify(h => h.Execute(playlistId, cts.Token), Times.Once);
+		_playlistHandler.Verify(h => h.Execute(playlist.Id, cts.Token), Times.Once);
 		_playlistsHandler.Verify(h => h.Execute(It.IsAny<CancellationToken>()), Times.Never);
 	}
 
@@ -186,7 +195,7 @@ public class JobRunnerTests
 	}
 
 	[Fact]
-	public async Task Cancels_the_job_when_the_token_is_cancelled_during_the_handler()
+	public async Task Puts_the_job_back_without_counting_the_attempt_when_the_token_is_cancelled_during_the_handler()
 	{
 		var job = new Job(JobType.SyncLibrary);
 		using var cts = new CancellationTokenSource();
@@ -197,8 +206,84 @@ public class JobRunnerTests
 
 		await Runner().Start(job, cts.Token);
 
-		Assert.Equal(JobStatus.Cancelled, job.Status);
-		Assert.NotNull(job.FinishedAt);
+		Assert.Equal(JobStatus.Pending, job.Status);
+		Assert.Equal(0, job.Attempts);
+		Assert.Null(job.NotBefore);
+	}
+
+	[Fact]
+	public async Task Counts_each_start_as_an_attempt()
+	{
+		var job = new Job(JobType.SyncLibrary);
+
+		await Runner().Start(job, CancellationToken.None);
+
+		Assert.Equal(1, job.Attempts);
+	}
+
+	[Fact]
+	public async Task Puts_the_job_back_to_run_later_when_the_handler_asks_for_another_try()
+	{
+		var job = new Job(JobType.SyncLibrary);
+		_handler
+			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
+			.ThrowsAsync(new JobRetryException("Library sync failed with 1 errors"));
+
+		await Runner().Start(job, CancellationToken.None);
+
+		Assert.Equal(JobStatus.Pending, job.Status);
+		Assert.Equal(1, job.Attempts);
+		Assert.Equal(Now.UtcDateTime + JobRetryPolicy.DelayAfter(1), job.NotBefore);
+		Assert.Equal("Library sync failed with 1 errors", job.LastError);
+	}
+
+	[Fact]
+	public async Task Waits_longer_after_each_failed_attempt()
+	{
+		var job = new Job(JobType.SyncLibrary);
+		_handler
+			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
+			.ThrowsAsync(new JobRetryException("not connected"));
+
+		await Runner().Start(job, CancellationToken.None);
+		var first = job.NotBefore;
+		await Runner().Start(job, CancellationToken.None);
+
+		Assert.Equal(2, job.Attempts);
+		Assert.True(job.NotBefore > first);
+	}
+
+	[Fact]
+	public async Task Fails_the_job_once_the_last_attempt_still_asks_for_another_try()
+	{
+		var job = new Job(JobType.SyncLibrary);
+		_handler
+			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
+			.ThrowsAsync(new JobRetryException("not connected"));
+
+		for (var attempt = 1; attempt <= JobRetryPolicy.MaxAttempts; attempt++)
+		{
+			await Runner().Start(job, CancellationToken.None);
+		}
+
+		Assert.Equal(JobStatus.Failed, job.Status);
+		Assert.Equal(JobRetryPolicy.MaxAttempts, job.Attempts);
+		Assert.Equal("not connected", job.LastError);
+	}
+
+	[Fact]
+	public async Task Fails_the_job_at_once_with_the_reason_when_the_handler_fails_for_good()
+	{
+		var job = new Job(JobType.SyncLibrary);
+		_handler
+			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
+			.ThrowsAsync(new JobFailedException("the album is not in the catalogue"));
+
+		await Runner().Start(job, CancellationToken.None);
+
+		Assert.Equal(JobStatus.Failed, job.Status);
+		Assert.Equal("the album is not in the catalogue", job.LastError);
+		Assert.Null(job.NotBefore);
 	}
 
 	[Fact]

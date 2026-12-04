@@ -19,6 +19,7 @@ public static class DependencyInjection
 	public static IServiceCollection AddJobs(this IServiceCollection services)
 	{
 		services.TryAddSingleton(TimeProvider.System);
+		services.TryAddSingleton<ILanePauses, LanePauses>();
 		services.AddScoped<SyncLibrary>();
 		services.AddScoped<ISyncLibraryHandler, SyncLibraryJobHandler>();
 		services.AddScoped<IDiscographyAlbumResolver, DiscographyAlbumResolver>();

@@ -5,31 +5,21 @@ namespace DiscoTrack.Jobs.JobHandlers;
 
 public class SyncAllArtistsWithDiscographyJobHandler(
 	ICatalogue catalogue,
-	ISyncArtistWithDiscographyJobHandler syncArtistWithDiscography,
+	IJobQueue jobQueue,
 	ILogger<SyncAllArtistsWithDiscographyJobHandler> logger) : ISyncAllArtistsWithDiscographyJobHandler
 {
+	/// <summary>Queues a discography sync for each tracked artist. Each runs, fails and is tried again on its own.</summary>
 	public async Task Execute(CancellationToken cancellationToken)
 	{
 		var artists = (await catalogue.GetArtists(cancellationToken))
 				.Where(artist => artist.Tracked)
 				.ToList();
-		var failedArtists = 0;
 
 		foreach (var artist in artists)
 		{
-			try
-			{
-				await syncArtistWithDiscography.Execute(artist.Id, cancellationToken);
-			}
-			catch (JobFailedException)
-			{
-				failedArtists++;
-			}
+			await jobQueue.Enqueue(new Job(JobType.SyncArtistWithDiscography, artist.Id, JobPriority.Bulk), cancellationToken);
 		}
 
-		logger.LogInformation(
-			"Discography sync completed for all artists. {SyncedArtists} artists synced, {FailedArtists} artists failed",
-			artists.Count - failedArtists,
-			failedArtists);
+		logger.LogInformation("Discography sync queued for {Artists} tracked artists", artists.Count);
 	}
 }

@@ -1,12 +1,11 @@
-using DiscoTrack.Playlists.ImportPlaylist;
 using DiscoTrack.Playlists.SyncPlaylists;
 using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Jobs.JobHandlers;
 
-public class SyncPlaylistsJobHandler(ISyncPlaylistsService syncPlaylists, IImportPlaylistService importPlaylist, ILogger<SyncPlaylistsJobHandler> logger) : ISyncPlaylistsJobHandler
+public class SyncPlaylistsJobHandler(ISyncPlaylistsService syncPlaylists, IJobQueue jobQueue, ILogger<SyncPlaylistsJobHandler> logger) : ISyncPlaylistsJobHandler
 {
-	/// <summary>Refreshes what describes the tracked playlists, then brings each one up to date. One playlist failing does not stop the rest.</summary>
+	/// <summary>Refreshes what describes the tracked playlists, then queues a copy of each one that has changed. Each copy runs, fails and is tried again on its own.</summary>
 	public async Task Execute(CancellationToken cancellationToken)
 	{
 		var result = await syncPlaylists.Run(cancellationToken);
@@ -18,47 +17,23 @@ public class SyncPlaylistsJobHandler(ISyncPlaylistsService syncPlaylists, IImpor
 				logger.LogError("Playlists sync failed: {Error}", error);
 			}
 
-			throw new JobFailedException($"Playlists sync failed with {result.GetLeft.Count} errors");
+			throw new JobRetryException($"Playlists sync failed with {result.GetLeft.Count} errors");
 		}
 
 		var response = result.GetRight;
-		var trackedPlaylists = response.Playlists
-			.Where(playlist => playlist.RemovedAt is null)
+		var changedPlaylists = response.Playlists
+			.Where(playlist => playlist.RemovedAt is null && playlist.HasChangedSinceImport)
 			.ToList();
 
+		foreach (var playlist in changedPlaylists)
+		{
+			await jobQueue.Enqueue(new Job(JobType.SyncPlaylist, playlist, JobPriority.Bulk), cancellationToken);
+		}
+
 		logger.LogInformation(
-			"Playlists sync refreshed {Playlists} tracked playlists, {RemovedPlaylists} of them newly gone from the provider. Updating {TrackedPlaylists}",
+			"Playlists sync refreshed {Playlists} tracked playlists, {RemovedPlaylists} of them newly gone from the provider. A copy is queued for the {ChangedPlaylists} that have changed",
 			response.Playlists.Count,
 			response.RemovedPlaylists.Count,
-			trackedPlaylists.Count);
-
-		var failedPlaylists = 0;
-
-		foreach (var playlist in trackedPlaylists)
-		{
-			var import = await importPlaylist.Run(playlist.Id, onlyWhenChanged: true, cancellationToken);
-
-			if (import.IsLeft)
-			{
-				failedPlaylists++;
-				logger.LogError("Playlists sync failed to update {Playlist}: {Errors}", playlist, import.GetLeft);
-
-				continue;
-			}
-
-			logger.LogInformation(
-				"{Playlist} updated. Items copied: {CopiedItems}. {Items} items, {ResolvedItems} resolved, {UnresolvedItems} not resolved, {CreatedAlbums} albums created",
-				playlist,
-				import.GetRight.CopiedItems,
-				import.GetRight.Items,
-				import.GetRight.ResolvedItems,
-				import.GetRight.UnresolvedItems,
-				import.GetRight.CreatedAlbums.Count);
-		}
-
-		if (failedPlaylists > 0)
-		{
-			throw new JobFailedException($"Playlists sync could not update {failedPlaylists} of {trackedPlaylists.Count} tracked playlists");
-		}
+			changedPlaylists.Count);
 	}
 }

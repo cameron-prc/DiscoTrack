@@ -17,7 +17,7 @@ public class SyncListenHistoryJobHandler(ISyncListenHistoryService syncListenHis
 				LogError(error);
 			}
 
-			throw new JobFailedException($"Listen history sync failed with {result.GetLeft.Count} errors");
+			throw new JobRetryException($"Listen history sync failed with {result.GetLeft.Count} errors");
 		}
 
 		var response = result.GetRight;
@@ -37,7 +37,7 @@ public class SyncListenHistoryJobHandler(ISyncListenHistoryService syncListenHis
 				logger.LogError("Listen history sync failed to resolve the added plays: {Error}", error);
 			}
 
-			throw new JobFailedException($"Listen history sync copied {response.AddedPlays.Count} plays but could not resolve them");
+			throw new JobRetryException($"Listen history sync copied {response.AddedPlays.Count} plays but could not resolve them");
 		}
 
 		logger.LogInformation(

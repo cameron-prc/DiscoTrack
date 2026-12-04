@@ -3,25 +3,120 @@
 @inject IJobQueue jobQueue;
 @rendermode InteractiveServer
 
+<PageTitle>Jobs</PageTitle>
+
 <h1>Jobs</h1>
 
 <button @onclick="SyncLibrary">Sync library</button>
 <button @onclick="SyncAllArtistsWithDiscography">Sync all artists with discography</button>
 <button @onclick="SyncListenHistory">Sync listen history</button>
+<button @onclick="LoadJobs">Refresh</button>
+
+@if (_jobs.Count == 0)
+{
+	<p>No jobs yet.</p>
+}
+else
+{
+	<table>
+		<thead>
+			<tr>
+				<th>Job</th>
+				<th>Status</th>
+				<th>Priority</th>
+				<th>Attempts</th>
+				<th>Changed</th>
+				<th>Last error</th>
+				<th></th>
+			</tr>
+		</thead>
+		<tbody>
+			@foreach (var job in _jobs)
+			{
+				<tr>
+					<td>
+						@job.Type
+						@if (job.AlbumId is { } albumId)
+						{
+							<a href="/albums/@albumId">album</a>
+						}
+						@if (job.ArtistId is { } artistId)
+						{
+							<a href="/artists/@artistId">artist</a>
+						}
+						@if (job.PlaylistId is { } playlistId)
+						{
+							<a href="/playlists/@playlistId">playlist</a>
+						}
+					</td>
+					<td>@Status(job)</td>
+					<td>@job.Priority</td>
+					<td>@job.Attempts of @JobRetryPolicy.MaxAttempts</td>
+					<td>@Local(job.UpdatedAt)</td>
+					<td>@job.LastError</td>
+					<td>
+						@if (job.Status == JobStatus.Failed)
+						{
+							<button @onclick="() => Retry(job)">Retry</button>
+						}
+					</td>
+				</tr>
+			}
+		</tbody>
+	</table>
+}
 
 @code {
-	private async Task SyncLibrary()
+	private const int ShownJobs = 100;
+
+	private IReadOnlyList<Job> _jobs = [];
+
+	protected override async Task OnInitializedAsync()
 	{
-		await jobQueue.Enqueue(new Job(JobType.SyncLibrary), CancellationToken.None);
+		await LoadJobs();
 	}
 
-	private async Task SyncAllArtistsWithDiscography()
+	private async Task LoadJobs()
 	{
-		await jobQueue.Enqueue(new Job(JobType.SyncAllArtistsWithDiscography), CancellationToken.None);
+		_jobs = await jobQueue.GetRecent(ShownJobs, CancellationToken.None);
 	}
 
-	private async Task SyncListenHistory()
+	private Task SyncLibrary()
 	{
-		await jobQueue.Enqueue(new Job(JobType.SyncListenHistory), CancellationToken.None);
+		return Enqueue(new Job(JobType.SyncLibrary));
+	}
+
+	private Task SyncAllArtistsWithDiscography()
+	{
+		return Enqueue(new Job(JobType.SyncAllArtistsWithDiscography));
+	}
+
+	private Task SyncListenHistory()
+	{
+		return Enqueue(new Job(JobType.SyncListenHistory));
+	}
+
+	private async Task Enqueue(Job job)
+	{
+		await jobQueue.Enqueue(job, CancellationToken.None);
+		await LoadJobs();
+	}
+
+	private async Task Retry(Job job)
+	{
+		await jobQueue.Retry(job.Id, CancellationToken.None);
+		await LoadJobs();
+	}
+
+	private static string Status(Job job)
+	{
+		return job is { Status: JobStatus.Pending, NotBefore: { } notBefore }
+			? $"Waiting to run again at {Local(notBefore)}"
+			: job.Status.ToString();
+	}
+
+	private static string Local(DateTime time)
+	{
+		return time.ToLocalTime().ToString("dd/MM/yyyy HH:mm:ss");
 	}
 }

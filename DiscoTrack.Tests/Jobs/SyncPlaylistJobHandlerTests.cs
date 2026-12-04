@@ -30,11 +30,20 @@ public class SyncPlaylistJobHandlerTests
 	}
 
 	[Fact]
-	public async Task Fails_the_job_when_the_import_returns_errors()
+	public async Task Fails_the_job_for_good_when_the_playlist_is_not_there()
 	{
 		_importPlaylist.Setup(import => import.Run(_playlist.Id, false, It.IsAny<CancellationToken>()))
 			.ReturnsAsync(new List<IImportPlaylistError> { new UnableToFindPlaylistError() });
 
 		await Assert.ThrowsAsync<JobFailedException>(() => Handler().Execute(_playlist.Id, CancellationToken.None));
+	}
+
+	[Fact]
+	public async Task Asks_for_the_job_to_run_again_when_the_import_fails_for_any_other_reason()
+	{
+		_importPlaylist.Setup(import => import.Run(_playlist.Id, false, It.IsAny<CancellationToken>()))
+			.ReturnsAsync(new List<IImportPlaylistError> { new UnableToReadPlaylistItemsFromSourceError("not connected") });
+
+		await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(_playlist.Id, CancellationToken.None));
 	}
 }

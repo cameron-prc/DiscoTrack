@@ -17,7 +17,12 @@ public class SyncArtistWithDiscographyJobHandler(ISyncArtistWithDiscographyServi
 				LogError(artistId, error);
 			}
 
-			throw new JobFailedException($"Discography sync for artist {artistId} failed with {result.GetLeft.Count} errors");
+			var message = $"Discography sync for artist {artistId} failed with {result.GetLeft.Count} errors";
+
+			// An artist that is not there, has no match or cannot be synced will not change by waiting; anything else may pass
+			throw result.GetLeft.Any(error => error is UnableToFindArtistError or UnableToFindDiscographyArtistError or UnableToSyncVariousArtistsError)
+				? new JobFailedException(message)
+				: new JobRetryException(message);
 		}
 
 		var response = result.GetRight;

@@ -17,7 +17,12 @@ public class SyncAlbumWithDiscographyJobHandler(ISyncAlbumWithDiscographyService
 				LogError(albumId, error);
 			}
 
-			throw new JobFailedException($"Discography sync for album {albumId} failed with {result.GetLeft.Count} errors");
+			var message = $"Discography sync for album {albumId} failed with {result.GetLeft.Count} errors";
+
+			// An album that is not there or has no match will not gain one by waiting; anything else may pass
+			throw result.GetLeft.Any(error => error is UnableToFindAlbumError or UnableToFindDiscographyAlbumError)
+				? new JobFailedException(message)
+				: new JobRetryException(message);
 		}
 
 		var response = result.GetRight;

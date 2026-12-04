@@ -5,6 +5,5 @@ public enum JobStatus
 	Pending,
 	Running,
 	Completed,
-	Failed,
-	Cancelled
+	Failed
 }

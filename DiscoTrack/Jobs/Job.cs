@@ -9,21 +9,38 @@ public class Job
 	public Guid Id { get; }
 	public JobStatus Status { get; private set; }
 	public JobType Type { get; }
+	public JobLane Lane { get; }
+	public JobPriority Priority { get; }
 	public AlbumId? AlbumId { get; }
 	public ArtistId? ArtistId { get; }
 	public PlaylistId? PlaylistId { get; }
+
+	/// <summary>How many times the job has been started.</summary>
+	public int Attempts { get; private set; }
+
+	/// <summary>The job is not started before this time. Set while it waits to be tried again.</summary>
+	public DateTime? NotBefore { get; private set; }
+	public string? LastError { get; private set; }
 
 	public DateTime CreatedAt { get; }
 	public DateTime UpdatedAt { get; private set; }
 	public DateTime? StartedAt { get; private set; }
 	public DateTime? FinishedAt { get; private set; }
 
-	public Job(JobType jobType, AlbumId? albumId = null)
+	/// <summary>What the job works on, when it works on one thing. Two jobs of a type with the same target are the same work.</summary>
+	public Guid? TargetId
+	{
+		get { return AlbumId?.Value ?? ArtistId?.Value ?? PlaylistId?.Value; }
+	}
+
+	public Job(JobType jobType, AlbumId? albumId = null, JobPriority priority = JobPriority.Requested)
 	{
 		var now = DateTime.UtcNow;
 
 		Id = Guid.CreateVersion7();
 		Type = jobType;
+		Lane = JobLanes.For(jobType);
+		Priority = priority;
 		AlbumId = albumId;
 		Status = JobStatus.Pending;
 
@@ -31,14 +48,63 @@ public class Job
 		UpdatedAt = now;
 	}
 
-	public Job(JobType jobType, ArtistId artistId) : this(jobType)
+	public Job(JobType jobType, ArtistId artistId, JobPriority priority = JobPriority.Requested) : this(jobType, priority: priority)
 	{
 		ArtistId = artistId;
 	}
 
-	public Job(JobType jobType, PlaylistId playlistId) : this(jobType)
+	public Job(JobType jobType, Playlist playlist, JobPriority priority = JobPriority.Requested) : this(jobType, priority: priority)
 	{
-		PlaylistId = playlistId;
+		PlaylistId = playlist.Id;
+		Lane = JobLanes.ForPlaylist(playlist.ExternalId.Provider);
+	}
+
+	/// <summary>A job as it was stored.</summary>
+	public Job(
+		Guid id,
+		JobType type,
+		JobLane lane,
+		JobPriority priority,
+		JobStatus status,
+		Guid? targetId,
+		int attempts,
+		DateTime? notBefore,
+		string? lastError,
+		DateTime createdAt,
+		DateTime updatedAt,
+		DateTime? startedAt,
+		DateTime? finishedAt)
+	{
+		Id = id;
+		Type = type;
+		Lane = lane;
+		Priority = priority;
+		Status = status;
+		Attempts = attempts;
+		NotBefore = notBefore;
+		LastError = lastError;
+		CreatedAt = createdAt;
+		UpdatedAt = updatedAt;
+		StartedAt = startedAt;
+		FinishedAt = finishedAt;
+
+		if (targetId is not { } target)
+		{
+			return;
+		}
+
+		switch (type)
+		{
+			case JobType.SyncAlbumWithDiscography:
+				AlbumId = new AlbumId(target);
+				break;
+			case JobType.SyncArtistWithDiscography:
+				ArtistId = new ArtistId(target);
+				break;
+			case JobType.SyncPlaylist:
+				PlaylistId = new PlaylistId(target);
+				break;
+		}
 	}
 
 	public void MarkAsStarted()
@@ -46,7 +112,10 @@ public class Job
 		var now = DateTime.UtcNow;
 
 		Status = JobStatus.Running;
+		Attempts++;
+		NotBefore = null;
 		StartedAt = now;
+		FinishedAt = null;
 		UpdatedAt = now;
 	}
 
@@ -55,25 +124,35 @@ public class Job
 		var now = DateTime.UtcNow;
 
 		Status = JobStatus.Completed;
+		LastError = null;
 		FinishedAt = now;
 		UpdatedAt = now;
 	}
 
-	public void MarkAsFailed()
+	public void MarkAsFailed(string? error = null)
 	{
 		var now = DateTime.UtcNow;
 
 		Status = JobStatus.Failed;
+		LastError = error;
 		FinishedAt = now;
 		UpdatedAt = now;
 	}
 
-	public void MarkAsCancelled()
+	/// <summary>Puts the job back to be started again once the given time has passed.</summary>
+	public void MarkForRetry(DateTime notBefore, string error)
 	{
-		var now = DateTime.UtcNow;
+		Status = JobStatus.Pending;
+		NotBefore = notBefore;
+		LastError = error;
+		UpdatedAt = DateTime.UtcNow;
+	}
 
-		Status = JobStatus.Cancelled;
-		FinishedAt = now;
-		UpdatedAt = now;
+	/// <summary>Puts a job that was stopped part way back as it was before it started. The attempt does not count.</summary>
+	public void MarkAsInterrupted()
+	{
+		Status = JobStatus.Pending;
+		Attempts = Math.Max(0, Attempts - 1);
+		UpdatedAt = DateTime.UtcNow;
 	}
 }

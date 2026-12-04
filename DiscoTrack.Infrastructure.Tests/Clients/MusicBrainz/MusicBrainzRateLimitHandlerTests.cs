@@ -1,5 +1,7 @@
 using System.Net;
 using DiscoTrack.Infrastructure.Clients.MusicBrainz;
+using DiscoTrack.Jobs;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 
 namespace DiscoTrack.Infrastructure.Tests.Clients.MusicBrainz;
@@ -7,12 +9,16 @@ namespace DiscoTrack.Infrastructure.Tests.Clients.MusicBrainz;
 public class MusicBrainzRateLimitHandlerTests
 {
 	private readonly StubHttpHandler _http = new();
+	private static readonly DateTimeOffset Now = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
+
 	private readonly Mock<IMusicBrainzRateLimiter> _rateLimiter = new();
+	private readonly Mock<ILanePauses> _pauses = new();
+	private readonly FakeTimeProvider _time = new(Now);
 	private int _busyResponses;
 
 	private HttpClient Client(int busyRetries = 3)
 	{
-		var handler = new MusicBrainzRateLimitHandler(_rateLimiter.Object, TestMusicBrainzOptions.Create(busyRetries: busyRetries), TimeProvider.System)
+		var handler = new MusicBrainzRateLimitHandler(_rateLimiter.Object, _pauses.Object, TestMusicBrainzOptions.Create(busyRetries: busyRetries), _time)
 		{
 			InnerHandler = _http,
 		};
@@ -49,10 +55,11 @@ public class MusicBrainzRateLimitHandlerTests
 		Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 		Assert.Equal(3, _http.Requests.Count);
 		_rateLimiter.Verify(rateLimiter => rateLimiter.Wait(It.IsAny<CancellationToken>()), Times.Exactly(3));
+		_pauses.Verify(pauses => pauses.Pause(It.IsAny<JobLane>(), It.IsAny<DateTimeOffset>()), Times.Never);
 	}
 
 	[Fact]
-	public async Task Send_returns_the_busy_response_once_the_retries_are_used_up()
+	public async Task Send_returns_the_busy_response_and_pauses_the_musicbrainz_jobs_once_the_retries_are_used_up()
 	{
 		SetupBusy(10);
 
@@ -60,6 +67,7 @@ public class MusicBrainzRateLimitHandlerTests
 
 		Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
 		Assert.Equal(3, _http.Requests.Count);
+		_pauses.Verify(pauses => pauses.Pause(JobLane.MusicBrainz, Now.AddMinutes(1)), Times.Once);
 	}
 
 	[Fact]

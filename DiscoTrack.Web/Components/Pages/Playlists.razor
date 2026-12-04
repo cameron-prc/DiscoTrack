@@ -114,7 +114,7 @@ else
 		{
 			var playlist = result.GetRight.Playlist;
 
-			await JobQueue.Enqueue(new Job(JobType.SyncPlaylist, playlist.Id), CancellationToken.None);
+			await JobQueue.Enqueue(new Job(JobType.SyncPlaylist, playlist), CancellationToken.None);
 			_message = result.GetRight.AlreadyTracked
 				? $"{playlist.Name} was already added. It is being copied again."
 				: $"{playlist.Name} added. Its {playlist.ItemCount} items are being copied.";

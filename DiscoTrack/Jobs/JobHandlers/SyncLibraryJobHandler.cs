@@ -18,7 +18,8 @@ public class SyncLibraryJobHandler(SyncLibrary syncLibrary, ILogger<SyncLibraryJ
 			{
 				LogError(error);
 			}
-			return;
+
+			throw new JobRetryException($"Library sync failed with {result.GetLeft.Count} errors");
 		}
 
 		var response = result.GetRight;

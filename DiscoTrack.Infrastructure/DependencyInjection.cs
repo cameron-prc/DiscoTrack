@@ -47,6 +47,7 @@ public static class DependencyInjection
 			.ValidateDataAnnotations()
 			.ValidateOnStart();
 		services.TryAddSingleton(TimeProvider.System);
+		services.TryAddSingleton<ILanePauses, LanePauses>();
 		services.AddSingleton<IMusicBrainzRateLimiter, MusicBrainzRateLimiter>();
 		services.AddTransient<MusicBrainzRateLimitHandler>();
 		services.AddHttpClient<IMusicBrainzClient, MusicBrainzClient>((provider, http) =>
@@ -152,9 +153,12 @@ public static class DependencyInjection
 			return;
 		}
 
+		services.TryAddSingleton<ILanePauses, LanePauses>();
+		services.AddTransient<SpotifyRateLimitHandler>();
 		services.AddHttpClient<ISpotifyClient, SpotifyClient>((provider, http) =>
 				http.BaseAddress = new Uri(provider.GetRequiredService<IOptions<SpotifyOptions>>().Value.ApiBaseUrl.TrimEnd('/') + "/"))
-			.AddHttpMessageHandler<SpotifyAuthorisationHandler>();
+			.AddHttpMessageHandler<SpotifyAuthorisationHandler>()
+			.AddHttpMessageHandler<SpotifyRateLimitHandler>();
 	}
 
 	public static IServiceCollection AddSqliteListenHistory(this IServiceCollection services)
@@ -163,14 +167,16 @@ public static class DependencyInjection
 		return services;
 	}
 
-	public static IServiceCollection AddInMemoryJobQueue(this IServiceCollection services)
+	public static IServiceCollection AddSqliteJobQueue(this IServiceCollection services)
 	{
-		services.AddSingleton<IJobQueue, InMemoryJobQueue>();
+		services.AddSingleton<IJobQueue, SqliteJobQueue>();
 		return services;
 	}
 
 	public static IServiceCollection AddJobBackgroundService(this IServiceCollection services)
 	{
+		services.TryAddSingleton(TimeProvider.System);
+		services.TryAddSingleton<ILanePauses, LanePauses>();
 		services.AddHostedService<JobBackgroundService>();
 		return services;
 	}
