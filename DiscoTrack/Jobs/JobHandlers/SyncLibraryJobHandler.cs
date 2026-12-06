@@ -14,12 +14,14 @@ public class SyncLibraryJobHandler(SyncLibrary syncLibrary, ILogger<SyncLibraryJ
 
 		if (result.IsLeft)
 		{
-			foreach (var error in result.GetLeft)
+			var errors = result.GetLeft.Select(Describe).ToList();
+
+			foreach (var error in errors)
 			{
-				LogError(error);
+				logger.LogError("Library sync failed: {Error}", error);
 			}
 
-			throw new JobRetryException($"Library sync failed with {result.GetLeft.Count} errors");
+			throw new JobRetryException($"Library sync failed with {errors.Count} errors", errors);
 		}
 
 		var response = result.GetRight;
@@ -39,19 +41,13 @@ public class SyncLibraryJobHandler(SyncLibrary syncLibrary, ILogger<SyncLibraryJ
 		}
 	}
 
-	private void LogError(ISyncLibraryError error)
+	private static string Describe(ISyncLibraryError error)
 	{
-		switch (error)
+		return error switch
 		{
-			case FailedToReadCatalogueError readCatalogue:
-				logger.LogError("Library sync failed to fetch artists/albums from catalogue: {Message}", readCatalogue.Message);
-				break;
-			case FailedToReadLibraryError readLibrary:
-				logger.LogError("Library sync failed to fetch albums from library: {Message}", readLibrary.Message);
-				break;
-			default:
-				logger.LogError("Library sync failed: {Error}", error);
-				break;
-		}
+			FailedToReadCatalogueError readCatalogue => $"Artists and albums could not be read from the catalogue: {readCatalogue.Message}",
+			FailedToReadLibraryError readLibrary => $"Albums could not be read from the library: {readLibrary.Message}",
+			_ => error.ToString() ?? error.GetType().Name,
+		};
 	}
 }

@@ -53,7 +53,9 @@ public class JobTests
 	[Theory]
 	[InlineData(JobType.SyncLibrary, JobLane.Local)]
 	[InlineData(JobType.SyncAllArtistsWithDiscography, JobLane.Local)]
+	[InlineData(JobType.SyncDueArtistsWithDiscography, JobLane.Local)]
 	[InlineData(JobType.SyncPlaylists, JobLane.Local)]
+	[InlineData(JobType.TrimJobHistory, JobLane.Local)]
 	[InlineData(JobType.SyncAlbumWithDiscography, JobLane.MusicBrainz)]
 	[InlineData(JobType.SyncArtistWithDiscography, JobLane.MusicBrainz)]
 	[InlineData(JobType.SyncListenHistory, JobLane.Spotify)]
@@ -145,5 +147,23 @@ public class JobTests
 		Assert.Null(job.PlaylistId);
 		Assert.Equal((JobLane.MusicBrainz, JobPriority.Bulk, 2, "not connected"), (job.Lane, job.Priority, job.Attempts, job.LastError));
 		Assert.Equal(created.AddMinutes(10), job.NotBefore);
+	}
+
+	[Fact]
+	public void Fresh_gives_the_same_work_as_a_new_requested_job_and_leaves_the_job_as_it_was()
+	{
+		var playlist = new Playlist { ExternalId = new YouTubePlaylistId("PLexampleRoadTrip0001"), Name = "Videos" };
+		var failed = new Job(JobType.SyncPlaylist, playlist, JobPriority.Bulk);
+		failed.MarkAsStarted();
+		failed.MarkAsFailed("YouTube is not connected");
+
+		var fresh = failed.Fresh();
+
+		Assert.NotEqual(failed.Id, fresh.Id);
+		Assert.Equal((JobType.SyncPlaylist, JobLane.YouTube, (PlaylistId?)playlist.Id), (fresh.Type, fresh.Lane, fresh.PlaylistId));
+		Assert.Equal((JobStatus.Pending, JobPriority.Requested, 0), (fresh.Status, fresh.Priority, fresh.Attempts));
+		Assert.Null(fresh.LastError);
+		Assert.Null(fresh.StartedAt);
+		Assert.Equal((JobStatus.Failed, JobPriority.Bulk, 1, "YouTube is not connected"), (failed.Status, failed.Priority, failed.Attempts, failed.LastError));
 	}
 }

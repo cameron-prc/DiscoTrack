@@ -41,12 +41,41 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 
 	private const string ReleaseRunningJobs = "UPDATE Jobs SET Status = 'Pending' WHERE Status = 'Running'";
 
-	private const string SelectRecent = $"SELECT {Columns} FROM Jobs ORDER BY UpdatedAt DESC, Id DESC LIMIT @Limit";
+	private const string EndedBefore = "Status IN ('Completed', 'Failed') AND FinishedAt < @EndedBefore";
 
-	// Ignored when the same work has been queued again since the job failed
-	private const string RetryJob = """
-		UPDATE OR IGNORE Jobs SET Status = 'Pending', Attempts = 0, NotBefore = NULL, UpdatedAt = @Now, FinishedAt = NULL
-		WHERE Id = @Id AND Status = 'Failed'
+	private const string DeleteAttemptsOfEndedJobs = $"DELETE FROM JobAttempts WHERE JobId IN (SELECT Id FROM Jobs WHERE {EndedBefore})";
+
+	private const string DeleteEndedJobs = $"DELETE FROM Jobs WHERE {EndedBefore}";
+
+	private const string SelectJob = $"SELECT {Columns} FROM Jobs WHERE Id = @Id";
+
+	private const string SelectRunning = $"SELECT {Columns} FROM Jobs WHERE Status = 'Running' ORDER BY StartedAt, Id";
+
+	private const string SelectPendingCounts = "SELECT Type, COUNT(*) AS Count FROM Jobs WHERE Status = 'Pending' GROUP BY Type ORDER BY Type";
+
+	// The same order the jobs are taken in
+	private const string SelectNextPending = $"""
+		SELECT {Columns} FROM Jobs
+		WHERE Status = 'Pending' AND Type = @Type
+		ORDER BY Priority DESC, CreatedAt, Id
+		LIMIT @Next
+		""";
+
+	// A failure is left out once the same work has been queued again: the newer job is the one to look at
+	private const string SelectFailed = $"""
+		SELECT {Columns} FROM Jobs AS failed
+		WHERE Status = 'Failed' AND NOT EXISTS (
+			SELECT 1 FROM Jobs AS newer
+			WHERE newer.Type = failed.Type AND newer.Target = failed.Target AND newer.CreatedAt > failed.CreatedAt)
+		ORDER BY FinishedAt DESC, Id DESC
+		LIMIT @Limit
+		""";
+
+	private const string SelectRecentlyCompleted = $"""
+		SELECT {Columns} FROM Jobs
+		WHERE Status = 'Completed' AND Target = ''
+		ORDER BY FinishedAt DESC, Id DESC
+		LIMIT @Limit
 		""";
 
 	private readonly string _connectionString = options.Value.ConnectionString;
@@ -66,9 +95,16 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 	{
 		await using var connection = await Open(ct);
 
+		// Taken inside a transaction so the write lock is waited for. Left to commit as its row is read back,
+		// the statement fails at once with "database is locked" whenever something else is reading the queue.
+		await using var transaction = await connection.BeginTransactionAsync(ct);
+
 		var row = await connection.QuerySingleOrDefaultAsync<JobRow>(
 			TakeNextJob,
-			new { Now = Format(now), PausedLanes = pausedLanes.Select(lane => lane.ToString()).ToList() });
+			new { Now = Format(now), PausedLanes = pausedLanes.Select(lane => lane.ToString()).ToList() },
+			transaction);
+
+		await transaction.CommitAsync(ct);
 
 		return row is null ? null : ToJob(row);
 	}
@@ -107,21 +143,71 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		await connection.ExecuteAsync(ReleaseRunningJobs);
 	}
 
-	public async Task<IReadOnlyList<Job>> GetRecent(int limit, CancellationToken ct)
+	public async Task<int> RemoveEndedBefore(DateTime endedBefore, CancellationToken ct)
+	{
+		await using var connection = await Open(ct);
+		await using var transaction = await connection.BeginTransactionAsync(ct);
+		var parameters = new { EndedBefore = Format(endedBefore) };
+
+		await connection.ExecuteAsync(DeleteAttemptsOfEndedJobs, parameters, transaction);
+		var removed = await connection.ExecuteAsync(DeleteEndedJobs, parameters, transaction);
+		await transaction.CommitAsync(ct);
+
+		return removed;
+	}
+
+	public async Task<Job?> Get(Guid jobId, CancellationToken ct)
 	{
 		await using var connection = await Open(ct);
 
-		return (await connection.QueryAsync<JobRow>(SelectRecent, new { Limit = limit }))
+		var row = await connection.QuerySingleOrDefaultAsync<JobRow>(SelectJob, new { Id = jobId.ToString() });
+
+		return row is null ? null : ToJob(row);
+	}
+
+	public async Task<IReadOnlyList<Job>> GetRunning(CancellationToken ct)
+	{
+		await using var connection = await Open(ct);
+
+		return (await connection.QueryAsync<JobRow>(SelectRunning))
 			.Select(ToJob)
 			.ToList();
 	}
 
-	public async Task Retry(Guid jobId, CancellationToken ct)
+	public async Task<IReadOnlyList<PendingJobs>> GetPending(int next, CancellationToken ct)
 	{
 		await using var connection = await Open(ct);
 
-		await connection.ExecuteAsync(RetryJob, new { Id = jobId.ToString(), Now = Format(DateTime.UtcNow) });
-		Signal();
+		var pending = new List<PendingJobs>();
+
+		foreach (var count in await connection.QueryAsync<PendingCountRow>(SelectPendingCounts))
+		{
+			var nextJobs = (await connection.QueryAsync<JobRow>(SelectNextPending, new { count.Type, Next = next }))
+				.Select(ToJob)
+				.ToList();
+
+			pending.Add(new PendingJobs(Enum.Parse<JobType>(count.Type), count.Count, nextJobs));
+		}
+
+		return pending;
+	}
+
+	public async Task<IReadOnlyList<Job>> GetFailed(int limit, CancellationToken ct)
+	{
+		await using var connection = await Open(ct);
+
+		return (await connection.QueryAsync<JobRow>(SelectFailed, new { Limit = limit }))
+			.Select(ToJob)
+			.ToList();
+	}
+
+	public async Task<IReadOnlyList<Job>> GetRecentlyCompleted(int limit, CancellationToken ct)
+	{
+		await using var connection = await Open(ct);
+
+		return (await connection.QueryAsync<JobRow>(SelectRecentlyCompleted, new { Limit = limit }))
+			.Select(ToJob)
+			.ToList();
 	}
 
 	private void Signal()
@@ -195,6 +281,12 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 	private static DateTime Parse(string time)
 	{
 		return DateTime.Parse(time, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+	}
+
+	private sealed class PendingCountRow
+	{
+		public string Type { get; init; } = "";
+		public int Count { get; init; }
 	}
 
 	private sealed class JobRow

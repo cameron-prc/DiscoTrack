@@ -26,9 +26,21 @@ public interface IJobQueue
 	/// <summary>Puts back every job marked running. Called at start up, when nothing can be running.</summary>
 	Task ReleaseRunning(CancellationToken ct);
 
-	/// <summary>The jobs changed most recently, newest first.</summary>
-	Task<IReadOnlyList<Job>> GetRecent(int limit, CancellationToken ct);
+	/// <summary>Removes the completed and failed jobs that ended before the time, with their attempts. Returns how many jobs went.</summary>
+	Task<int> RemoveEndedBefore(DateTime endedBefore, CancellationToken ct);
 
-	/// <summary>Puts a failed job back to run again from its first attempt.</summary>
-	Task Retry(Guid jobId, CancellationToken ct);
+	/// <summary>The job with the id, or null when there is none.</summary>
+	Task<Job?> Get(Guid jobId, CancellationToken ct);
+
+	/// <summary>The jobs running now.</summary>
+	Task<IReadOnlyList<Job>> GetRunning(CancellationToken ct);
+
+	/// <summary>For each type with jobs waiting: how many, and the given number that run next.</summary>
+	Task<IReadOnlyList<PendingJobs>> GetPending(int next, CancellationToken ct);
+
+	/// <summary>The failed jobs whose work has not been queued again since, newest first.</summary>
+	Task<IReadOnlyList<Job>> GetFailed(int limit, CancellationToken ct);
+
+	/// <summary>The completed jobs that work on everything rather than one thing, newest first.</summary>
+	Task<IReadOnlyList<Job>> GetRecentlyCompleted(int limit, CancellationToken ct);
 }

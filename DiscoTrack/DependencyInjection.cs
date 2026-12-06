@@ -8,6 +8,7 @@ using DiscoTrack.Playlists.AddPlaylist;
 using DiscoTrack.Playlists.ImportPlaylist;
 using DiscoTrack.Playlists.SyncPlaylists;
 using DiscoTrack.Providers.ResolveProviderTracks;
+using DiscoTrack.Schedules;
 using DiscoTrack.ListenHistory.SyncListenHistory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -20,6 +21,9 @@ public static class DependencyInjection
 	{
 		services.TryAddSingleton(TimeProvider.System);
 		services.TryAddSingleton<ILanePauses, LanePauses>();
+		services.TryAddSingleton(new ScheduleSettings());
+		services.TryAddSingleton(new JobSettings());
+		services.AddScoped<IScheduler, Scheduler>();
 		services.AddScoped<SyncLibrary>();
 		services.AddScoped<ISyncLibraryHandler, SyncLibraryJobHandler>();
 		services.AddScoped<IDiscographyAlbumResolver, DiscographyAlbumResolver>();
@@ -37,6 +41,7 @@ public static class DependencyInjection
 		services.AddScoped<IAddPlaylistService, AddPlaylistService>();
 		services.AddScoped<ISyncPlaylistsJobHandler, SyncPlaylistsJobHandler>();
 		services.AddScoped<ISyncPlaylistJobHandler, SyncPlaylistJobHandler>();
+		services.AddScoped<ITrimJobHistoryJobHandler, TrimJobHistoryJobHandler>();
 		services.AddScoped<IJobRunner, JobRunner>();
 		return services;
 	}

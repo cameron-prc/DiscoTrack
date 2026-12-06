@@ -1,0 +1,18 @@
+@Job.Type
+@if (Job.AlbumId is { } albumId)
+{
+	<a href="/albums/@albumId">album</a>
+}
+@if (Job.ArtistId is { } artistId)
+{
+	<a href="/artists/@artistId">artist</a>
+}
+@if (Job.PlaylistId is { } playlistId)
+{
+	<a href="/playlists/@playlistId">playlist</a>
+}
+
+@code {
+	[Parameter, EditorRequired]
+	public Job Job { get; set; } = null!;
+}

@@ -1,6 +1,7 @@
 @page "/jobs"
 
 @inject IJobQueue jobQueue;
+@inject IScheduler scheduler;
 @rendermode InteractiveServer
 
 <PageTitle>Jobs</PageTitle>
@@ -12,9 +13,11 @@
 <button @onclick="SyncListenHistory">Sync listen history</button>
 <button @onclick="LoadJobs">Refresh</button>
 
-@if (_jobs.Count == 0)
+<h2>Schedules</h2>
+
+@if (_schedules.Count == 0)
 {
-	<p>No jobs yet.</p>
+	<p>No schedule is on.</p>
 }
 else
 {
@@ -22,44 +25,165 @@ else
 		<thead>
 			<tr>
 				<th>Job</th>
-				<th>Status</th>
+				<th>Every</th>
+				<th>Last queued</th>
+				<th>Next due</th>
+			</tr>
+		</thead>
+		<tbody>
+			@foreach (var schedule in _schedules)
+			{
+				<tr>
+					<td>@schedule.JobType</td>
+					<td>@schedule.Every</td>
+					<td>@(schedule.LastRunAt is { } lastRunAt ? Local(lastRunAt.UtcDateTime) : "never")</td>
+					<td>@(schedule.NextDueAt is { } nextDueAt ? Local(nextDueAt.UtcDateTime) : "now")</td>
+				</tr>
+			}
+		</tbody>
+	</table>
+}
+
+<h2>Running</h2>
+
+@if (_running.Count == 0)
+{
+	<p>Nothing is running.</p>
+}
+else
+{
+	<table>
+		<thead>
+			<tr>
+				<th>Job</th>
 				<th>Priority</th>
-				<th>Attempts</th>
-				<th>Changed</th>
-				<th>Last error</th>
+				<th>Attempt</th>
+				<th>Started</th>
 				<th></th>
 			</tr>
 		</thead>
 		<tbody>
-			@foreach (var job in _jobs)
+			@foreach (var job in _running)
 			{
 				<tr>
-					<td>
-						@job.Type
-						@if (job.AlbumId is { } albumId)
-						{
-							<a href="/albums/@albumId">album</a>
-						}
-						@if (job.ArtistId is { } artistId)
-						{
-							<a href="/artists/@artistId">artist</a>
-						}
-						@if (job.PlaylistId is { } playlistId)
-						{
-							<a href="/playlists/@playlistId">playlist</a>
-						}
-					</td>
-					<td>@Status(job)</td>
+					<td><JobTarget Job="job" /></td>
 					<td>@job.Priority</td>
+					<td>@(job.Attempts + 1) of @JobRetryPolicy.MaxAttempts</td>
+					<td>@(job.StartedAt is { } startedAt ? Local(startedAt) : "")</td>
+					<td><a href="/jobs/@job.Id">details</a></td>
+				</tr>
+			}
+		</tbody>
+	</table>
+}
+
+<h2>Pending</h2>
+
+@if (_pending.Count == 0)
+{
+	<p>Nothing is waiting.</p>
+}
+else
+{
+	@foreach (var pending in _pending)
+	{
+		<h3>@pending.Type: @pending.Count waiting</h3>
+
+		<table>
+			<thead>
+				<tr>
+					<th>Job</th>
+					<th>Priority</th>
+					<th>Attempts</th>
+					<th>Queued</th>
+					<th>Status</th>
+					<th></th>
+				</tr>
+			</thead>
+			<tbody>
+				@foreach (var job in pending.Next)
+				{
+					<tr>
+						<td><JobTarget Job="job" /></td>
+						<td>@job.Priority</td>
+						<td>@job.Attempts of @JobRetryPolicy.MaxAttempts</td>
+						<td>@Local(job.CreatedAt)</td>
+						<td>@(job.NotBefore is { } notBefore ? $"Waiting to run again at {Local(notBefore)}: {job.LastError}" : "Waiting")</td>
+						<td><a href="/jobs/@job.Id">details</a></td>
+					</tr>
+				}
+			</tbody>
+		</table>
+
+		@if (pending.Count > pending.Next.Count)
+		{
+			<p>and @(pending.Count - pending.Next.Count) more</p>
+		}
+	}
+}
+
+<h2>Failed</h2>
+
+@if (_failed.Count == 0)
+{
+	<p>Nothing has failed.</p>
+}
+else
+{
+	<table>
+		<thead>
+			<tr>
+				<th>Job</th>
+				<th>Attempts</th>
+				<th>Failed</th>
+				<th>Last error</th>
+				<th></th>
+				<th></th>
+			</tr>
+		</thead>
+		<tbody>
+			@foreach (var job in _failed)
+			{
+				<tr>
+					<td><JobTarget Job="job" /></td>
 					<td>@job.Attempts of @JobRetryPolicy.MaxAttempts</td>
-					<td>@Local(job.UpdatedAt)</td>
+					<td>@(job.FinishedAt is { } finishedAt ? Local(finishedAt) : "")</td>
 					<td>@job.LastError</td>
-					<td>
-						@if (job.Status == JobStatus.Failed)
-						{
-							<button @onclick="() => Retry(job)">Retry</button>
-						}
-					</td>
+					<td><a href="/jobs/@job.Id">details</a></td>
+					<td><button @onclick="() => Retry(job)">Retry</button></td>
+				</tr>
+			}
+		</tbody>
+	</table>
+}
+
+<h2>Recently completed</h2>
+
+@if (_completed.Count == 0)
+{
+	<p>Nothing has completed yet.</p>
+}
+else
+{
+	<table>
+		<thead>
+			<tr>
+				<th>Job</th>
+				<th>Priority</th>
+				<th>Attempts</th>
+				<th>Completed</th>
+				<th></th>
+			</tr>
+		</thead>
+		<tbody>
+			@foreach (var job in _completed)
+			{
+				<tr>
+					<td>@job.Type</td>
+					<td>@job.Priority</td>
+					<td>@job.Attempts</td>
+					<td>@(job.FinishedAt is { } finishedAt ? Local(finishedAt) : "")</td>
+					<td><a href="/jobs/@job.Id">details</a></td>
 				</tr>
 			}
 		</tbody>
@@ -67,9 +191,15 @@ else
 }
 
 @code {
-	private const int ShownJobs = 100;
+	private const int ShownPendingPerType = 5;
+	private const int ShownFailed = 100;
+	private const int ShownCompleted = 20;
 
-	private IReadOnlyList<Job> _jobs = [];
+	private IReadOnlyList<Schedule> _schedules = [];
+	private IReadOnlyList<Job> _running = [];
+	private IReadOnlyList<PendingJobs> _pending = [];
+	private IReadOnlyList<Job> _failed = [];
+	private IReadOnlyList<Job> _completed = [];
 
 	protected override async Task OnInitializedAsync()
 	{
@@ -78,7 +208,11 @@ else
 
 	private async Task LoadJobs()
 	{
-		_jobs = await jobQueue.GetRecent(ShownJobs, CancellationToken.None);
+		_schedules = await scheduler.GetSchedules(CancellationToken.None);
+		_running = await jobQueue.GetRunning(CancellationToken.None);
+		_pending = await jobQueue.GetPending(ShownPendingPerType, CancellationToken.None);
+		_failed = await jobQueue.GetFailed(ShownFailed, CancellationToken.None);
+		_completed = await jobQueue.GetRecentlyCompleted(ShownCompleted, CancellationToken.None);
 	}
 
 	private Task SyncLibrary()
@@ -96,23 +230,16 @@ else
 		return Enqueue(new Job(JobType.SyncListenHistory));
 	}
 
+	// The failed job is left as it is: the same work is queued as a new job, ahead of scheduled and bulk work
+	private Task Retry(Job job)
+	{
+		return Enqueue(job.Fresh());
+	}
+
 	private async Task Enqueue(Job job)
 	{
 		await jobQueue.Enqueue(job, CancellationToken.None);
 		await LoadJobs();
-	}
-
-	private async Task Retry(Job job)
-	{
-		await jobQueue.Retry(job.Id, CancellationToken.None);
-		await LoadJobs();
-	}
-
-	private static string Status(Job job)
-	{
-		return job is { Status: JobStatus.Pending, NotBefore: { } notBefore }
-			? $"Waiting to run again at {Local(notBefore)}"
-			: job.Status.ToString();
 	}
 
 	private static string Local(DateTime time)

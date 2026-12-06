@@ -41,8 +41,9 @@ public class SyncArtistWithDiscographyJobHandlerTests
 			.ReturnsAsync(Either<IList<ISyncArtistWithDiscographyError>, SyncArtistWithDiscographyResponse>.Left(
 				[new UnableToSaveArtistError("database is locked"), new UnableToFindDiscographyArtistError()]));
 
-		await Assert.ThrowsAsync<JobFailedException>(() => Handler().Execute(_artistId, CancellationToken.None));
+		var exception = await Assert.ThrowsAsync<JobFailedException>(() => Handler().Execute(_artistId, CancellationToken.None));
 
+		Assert.Equal(["An artist could not be saved: database is locked", "The discography has no matching artist"], exception.Errors);
 		VerifyLogged(LogLevel.Error, Times.Exactly(2));
 		VerifyLogged(LogLevel.Information, Times.Never());
 	}

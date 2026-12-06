@@ -26,7 +26,8 @@ builder.Services
 	.AddSqlitePlaylists()
 	.AddJobs()
 	.AddSqliteJobQueue()
-	.AddJobBackgroundService();
+	.AddSchedules(builder.Configuration)
+	.AddJobBackgroundService(builder.Configuration);
 
 var app = builder.Build();
 

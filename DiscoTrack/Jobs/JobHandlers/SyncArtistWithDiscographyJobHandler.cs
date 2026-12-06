@@ -12,17 +12,19 @@ public class SyncArtistWithDiscographyJobHandler(ISyncArtistWithDiscographyServi
 
 		if (result.IsLeft)
 		{
-			foreach (var error in result.GetLeft)
+			var errors = result.GetLeft.Select(Describe).ToList();
+
+			foreach (var error in errors)
 			{
-				LogError(artistId, error);
+				logger.LogError("Discography sync for artist {ArtistId} failed: {Error}", artistId, error);
 			}
 
-			var message = $"Discography sync for artist {artistId} failed with {result.GetLeft.Count} errors";
+			var message = $"Discography sync for artist {artistId} failed with {errors.Count} errors";
 
 			// An artist that is not there, has no match or cannot be synced will not change by waiting; anything else may pass
 			throw result.GetLeft.Any(error => error is UnableToFindArtistError or UnableToFindDiscographyArtistError or UnableToSyncVariousArtistsError)
-				? new JobFailedException(message)
-				: new JobRetryException(message);
+				? new JobFailedException(message, errors)
+				: new JobRetryException(message, errors);
 		}
 
 		var response = result.GetRight;
@@ -42,34 +44,18 @@ public class SyncArtistWithDiscographyJobHandler(ISyncArtistWithDiscographyServi
 		}
 	}
 
-	private void LogError(ArtistId artistId, ISyncArtistWithDiscographyError error)
+	private static string Describe(ISyncArtistWithDiscographyError error)
 	{
-		switch (error)
+		return error switch
 		{
-			case UnableToConnectToCatalogueError connectToCatalogue:
-				logger.LogError("Discography sync for artist {ArtistId} failed to read the catalogue: {Message}", artistId, connectToCatalogue.Message);
-				break;
-			case UnableToFindArtistError:
-				logger.LogError("Discography sync for artist {ArtistId} failed: the artist is not in the catalogue", artistId);
-				break;
-			case UnableToConnectToDiscographyError connectToDiscography:
-				logger.LogError("Discography sync for artist {ArtistId} failed to read the discography: {Message}", artistId, connectToDiscography.Message);
-				break;
-			case UnableToFindDiscographyArtistError:
-				logger.LogError("Discography sync for artist {ArtistId} failed: the discography has no matching artist", artistId);
-				break;
-			case UnableToSyncVariousArtistsError:
-				logger.LogError("Discography sync for artist {ArtistId} failed: the artist is the discography's various artists", artistId);
-				break;
-			case UnableToSaveArtistError saveArtist:
-				logger.LogError("Discography sync for artist {ArtistId} failed to save an artist: {Message}", artistId, saveArtist.Message);
-				break;
-			case UnableToSaveAlbumError saveAlbum:
-				logger.LogError("Discography sync for artist {ArtistId} failed to save an album: {Message}", artistId, saveAlbum.Message);
-				break;
-			default:
-				logger.LogError("Discography sync for artist {ArtistId} failed: {Error}", artistId, error);
-				break;
-		}
+			UnableToConnectToCatalogueError connectToCatalogue => $"The catalogue could not be read: {connectToCatalogue.Message}",
+			UnableToFindArtistError => "The artist is not in the catalogue",
+			UnableToConnectToDiscographyError connectToDiscography => $"The discography could not be read: {connectToDiscography.Message}",
+			UnableToFindDiscographyArtistError => "The discography has no matching artist",
+			UnableToSyncVariousArtistsError => "The artist is the discography's various artists",
+			UnableToSaveArtistError saveArtist => $"An artist could not be saved: {saveArtist.Message}",
+			UnableToSaveAlbumError saveAlbum => $"An album could not be saved: {saveAlbum.Message}",
+			_ => error.ToString() ?? error.GetType().Name,
+		};
 	}
 }

@@ -13,6 +13,7 @@ using DiscoTrack.Playlists;
 using DiscoTrack.Playlists.AddPlaylist;
 using DiscoTrack.Playlists.ImportPlaylist;
 using DiscoTrack.Playlists.SyncPlaylists;
+using DiscoTrack.Schedules;
 using Moq;
 
 namespace DiscoTrack.Tests;
@@ -98,6 +99,24 @@ public class DependencyInjectionTests
 		Assert.IsType<AddPlaylistService>(scope.ServiceProvider.GetRequiredService<IAddPlaylistService>());
 	}
 
+	[Fact]
+	public void AddJobs_resolves_the_scheduler_with_the_default_schedule_settings()
+	{
+		using var scope = BuildProvider().CreateScope();
+
+		Assert.IsType<Scheduler>(scope.ServiceProvider.GetRequiredService<IScheduler>());
+		Assert.Equal(TimeSpan.FromHours(1), scope.ServiceProvider.GetRequiredService<ScheduleSettings>().ListenHistoryEvery);
+	}
+
+	[Fact]
+	public void AddJobs_resolves_the_trim_job_history_handler_with_the_default_job_settings()
+	{
+		using var scope = BuildProvider().CreateScope();
+
+		Assert.IsType<TrimJobHistoryJobHandler>(scope.ServiceProvider.GetRequiredService<ITrimJobHistoryJobHandler>());
+		Assert.Equal((TimeSpan.FromHours(2), TimeSpan.FromDays(30)), (scope.ServiceProvider.GetRequiredService<JobSettings>().TimeLimit, scope.ServiceProvider.GetRequiredService<JobSettings>().KeepHistoryFor));
+	}
+
 	private static ServiceProvider BuildProvider()
 	{
 		return new ServiceCollection()
@@ -109,6 +128,8 @@ public class DependencyInjectionTests
 			.AddSingleton(Mock.Of<IPlaylistSource>())
 			.AddSingleton(Mock.Of<IPlaylists>())
 			.AddSingleton(Mock.Of<IJobQueue>())
+			.AddSingleton(Mock.Of<IJobAttempts>())
+			.AddSingleton(Mock.Of<IScheduleRuns>())
 			.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
 			.AddJobs()
 			.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });

@@ -12,12 +12,14 @@ using DiscoTrack.Infrastructure.Jobs;
 using DiscoTrack.Infrastructure.Library;
 using DiscoTrack.Infrastructure.ListenHistory;
 using DiscoTrack.Infrastructure.Playlists;
+using DiscoTrack.Infrastructure.Schedules;
 using DiscoTrack.Infrastructure.Sqlite;
 using DiscoTrack.Infrastructure.Tokens;
 using DiscoTrack.Jobs;
 using DiscoTrack.Library;
 using DiscoTrack.ListenHistory;
 using DiscoTrack.Playlists;
+using DiscoTrack.Schedules;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -170,11 +172,28 @@ public static class DependencyInjection
 	public static IServiceCollection AddSqliteJobQueue(this IServiceCollection services)
 	{
 		services.AddSingleton<IJobQueue, SqliteJobQueue>();
+		services.AddSingleton<IJobAttempts, SqliteJobAttempts>();
 		return services;
 	}
 
-	public static IServiceCollection AddJobBackgroundService(this IServiceCollection services)
+	/// <summary>Queues jobs on the intervals in configuration. Jobs are registered separately, with AddJobs.</summary>
+	public static IServiceCollection AddSchedules(this IServiceCollection services, IConfiguration configuration)
 	{
+		var settings = configuration.GetSection(ScheduleSettings.Section).Get<ScheduleSettings>() ?? new ScheduleSettings();
+
+		services.Replace(ServiceDescriptor.Singleton(settings));
+		services.TryAddSingleton(TimeProvider.System);
+		services.AddScoped<IScheduleRuns, SqliteScheduleRuns>();
+		services.AddHostedService<SchedulerBackgroundService>();
+		return services;
+	}
+
+	/// <summary>Runs the queued jobs, within the limits in configuration.</summary>
+	public static IServiceCollection AddJobBackgroundService(this IServiceCollection services, IConfiguration configuration)
+	{
+		var settings = configuration.GetSection(JobSettings.Section).Get<JobSettings>() ?? new JobSettings();
+
+		services.Replace(ServiceDescriptor.Singleton(settings));
 		services.TryAddSingleton(TimeProvider.System);
 		services.TryAddSingleton<ILanePauses, LanePauses>();
 		services.AddHostedService<JobBackgroundService>();

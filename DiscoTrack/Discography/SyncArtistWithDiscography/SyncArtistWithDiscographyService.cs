@@ -61,11 +61,15 @@ public class SyncArtistWithDiscographyService(
 
 		if (discographyArtist is null)
 		{
+			await RecordUnsyncedScan(artist, cancellationToken);
+
 			return new List<ISyncArtistWithDiscographyError> { new UnableToFindDiscographyArtistError() };
 		}
 
 		if (discographyArtist.Id == source.VariousArtistsId)
 		{
+			await RecordUnsyncedScan(artist, cancellationToken);
+
 			return new List<ISyncArtistWithDiscographyError> { new UnableToSyncVariousArtistsError() };
 		}
 
@@ -229,6 +233,21 @@ public class SyncArtistWithDiscographyService(
 		}
 
 		return new SyncArtistWithDiscographyResponse(artist, syncedAlbums, unsyncedAlbums, newAlbums, newArtists, skippedAlbums, absorbedArtist);
+	}
+
+	// An artist that cannot be synced is still marked as looked at, so it comes due again on the same footing as the rest
+	private async Task RecordUnsyncedScan(Artist artist, CancellationToken cancellationToken)
+	{
+		artist.SetLastScannedAt(source.ArtistProvider, timeProvider.GetUtcNow());
+
+		try
+		{
+			await catalogue.SaveArtist(artist, cancellationToken);
+		}
+		catch (Exception exception) when (exception is not OperationCanceledException)
+		{
+			logger.LogWarning(exception, "Failed to save the time {Artist} was scanned", artist);
+		}
 	}
 
 	private static Artist BuildArtist(DiscographyArtist discographyArtist)

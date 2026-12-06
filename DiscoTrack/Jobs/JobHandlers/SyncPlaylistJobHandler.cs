@@ -12,17 +12,19 @@ public class SyncPlaylistJobHandler(IImportPlaylistService importPlaylist, ILogg
 
 		if (result.IsLeft)
 		{
-			foreach (var error in result.GetLeft)
+			var errors = result.GetLeft.Select(error => error.ToString() ?? error.GetType().Name).ToList();
+
+			foreach (var error in errors)
 			{
 				logger.LogError("Playlist {PlaylistId} sync failed: {Error}", playlistId, error);
 			}
 
-			var message = $"Playlist {playlistId} sync failed with {result.GetLeft.Count} errors";
+			var message = $"Playlist {playlistId} sync failed with {errors.Count} errors";
 
 			// A playlist that is not there will not appear later; anything else may pass
 			throw result.GetLeft.Any(error => error is UnableToFindPlaylistError)
-				? new JobFailedException(message)
-				: new JobRetryException(message);
+				? new JobFailedException(message, errors)
+				: new JobRetryException(message, errors);
 		}
 
 		var response = result.GetRight;

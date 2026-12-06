@@ -6,7 +6,9 @@ public enum JobType
 	SyncAlbumWithDiscography,
 	SyncArtistWithDiscography,
 	SyncAllArtistsWithDiscography,
+	SyncDueArtistsWithDiscography,
 	SyncListenHistory,
 	SyncPlaylists,
-	SyncPlaylist
+	SyncPlaylist,
+	TrimJobHistory
 }

@@ -81,5 +81,6 @@ public class SyncListenHistoryJobHandlerTests
 		var exception = await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(CancellationToken.None));
 
 		Assert.Equal("Listen history sync failed with 1 errors", exception.Message);
+		Assert.Equal(["Plays could not be read from the provider: Spotify is not connected."], exception.Errors);
 	}
 }

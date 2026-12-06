@@ -364,24 +364,37 @@ public class SyncArtistWithDiscographyServiceTests
 	}
 
 	[Fact]
-	public async Task Returns_an_error_when_the_artist_cannot_be_resolved_in_the_discography()
+	public async Task Returns_an_error_and_saves_only_the_time_of_the_scan_when_the_artist_cannot_be_resolved_in_the_discography()
 	{
 		_resolver.Setup(resolver => resolver.Resolve(_tool, _artistAlbums, It.IsAny<CancellationToken>())).ReturnsAsync((DiscographyArtist?)null);
 
 		Assert.IsType<UnableToFindDiscographyArtistError>(Assert.Single((await Run()).GetLeft));
 		_syncAlbum.Verify(syncAlbum => syncAlbum.Run(It.IsAny<AlbumId>(), It.IsAny<CancellationToken>()), Times.Never);
-		_catalogue.Verify(catalogue => catalogue.SaveArtist(It.IsAny<Artist>(), It.IsAny<CancellationToken>()), Times.Never);
+		_catalogue.Verify(catalogue => catalogue.SaveArtist(_tool, It.IsAny<CancellationToken>()), Times.Once);
+		Assert.Equal(ScannedAt, _tool.LastScannedAt[Provider.MusicBrainzArtist]);
 	}
 
 	[Fact]
-	public async Task Returns_an_error_without_saving_or_syncing_when_the_artist_is_various_artists()
+	public async Task Returns_an_error_and_saves_only_the_time_of_the_scan_when_the_artist_is_various_artists()
 	{
 		var variousArtists = new DiscographyArtist(new MusicBrainzArtistId("mb-various-artists"), "Various Artists", null);
 		_resolver.Setup(resolver => resolver.Resolve(_tool, _artistAlbums, It.IsAny<CancellationToken>())).ReturnsAsync(variousArtists);
 
 		Assert.IsType<UnableToSyncVariousArtistsError>(Assert.Single((await Run()).GetLeft));
-		Assert.Empty(_calls);
+		_catalogue.Verify(catalogue => catalogue.SaveArtist(_tool, It.IsAny<CancellationToken>()), Times.Once);
+		Assert.Equal(ScannedAt, _tool.LastScannedAt[Provider.MusicBrainzArtist]);
+		Assert.DoesNotContain(new MusicBrainzArtistId("mb-various-artists"), _tool.ExternalIds);
+		_syncAlbum.Verify(syncAlbum => syncAlbum.Run(It.IsAny<AlbumId>(), It.IsAny<CancellationToken>()), Times.Never);
 		_source.Verify(source => source.GetArtistAlbums(It.IsAny<ExternalId>(), It.IsAny<CancellationToken>()), Times.Never);
+	}
+
+	[Fact]
+	public async Task Still_returns_the_error_when_the_time_of_an_unresolved_scan_cannot_be_saved()
+	{
+		_resolver.Setup(resolver => resolver.Resolve(_tool, _artistAlbums, It.IsAny<CancellationToken>())).ReturnsAsync((DiscographyArtist?)null);
+		_catalogue.Setup(catalogue => catalogue.SaveArtist(_tool, It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("database is locked"));
+
+		Assert.IsType<UnableToFindDiscographyArtistError>(Assert.Single((await Run()).GetLeft));
 	}
 
 	[Fact]

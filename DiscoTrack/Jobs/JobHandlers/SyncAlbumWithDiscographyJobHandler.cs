@@ -12,17 +12,19 @@ public class SyncAlbumWithDiscographyJobHandler(ISyncAlbumWithDiscographyService
 
 		if (result.IsLeft)
 		{
-			foreach (var error in result.GetLeft)
+			var errors = result.GetLeft.Select(Describe).ToList();
+
+			foreach (var error in errors)
 			{
-				LogError(albumId, error);
+				logger.LogError("Discography sync for album {AlbumId} failed: {Error}", albumId, error);
 			}
 
-			var message = $"Discography sync for album {albumId} failed with {result.GetLeft.Count} errors";
+			var message = $"Discography sync for album {albumId} failed with {errors.Count} errors";
 
 			// An album that is not there or has no match will not gain one by waiting; anything else may pass
 			throw result.GetLeft.Any(error => error is UnableToFindAlbumError or UnableToFindDiscographyAlbumError)
-				? new JobFailedException(message)
-				: new JobRetryException(message);
+				? new JobFailedException(message, errors)
+				: new JobRetryException(message, errors);
 		}
 
 		var response = result.GetRight;
@@ -46,31 +48,17 @@ public class SyncAlbumWithDiscographyJobHandler(ISyncAlbumWithDiscographyService
 		}
 	}
 
-	private void LogError(AlbumId albumId, ISyncAlbumWithDiscographyError error)
+	private static string Describe(ISyncAlbumWithDiscographyError error)
 	{
-		switch (error)
+		return error switch
 		{
-			case UnableToConnectToCatalogueError connectToCatalogue:
-				logger.LogError("Discography sync for album {AlbumId} failed to read the catalogue: {Message}", albumId, connectToCatalogue.Message);
-				break;
-			case UnableToFindAlbumError:
-				logger.LogError("Discography sync for album {AlbumId} failed: the album is not in the catalogue", albumId);
-				break;
-			case UnableToConnectToDiscographyError connectToDiscography:
-				logger.LogError("Discography sync for album {AlbumId} failed to read the discography: {Message}", albumId, connectToDiscography.Message);
-				break;
-			case UnableToFindDiscographyAlbumError:
-				logger.LogError("Discography sync for album {AlbumId} failed: the discography has no matching album", albumId);
-				break;
-			case UnableToSaveArtistError saveArtist:
-				logger.LogError("Discography sync for album {AlbumId} failed to save an artist: {Message}", albumId, saveArtist.Message);
-				break;
-			case UnableToSaveAlbumError saveAlbum:
-				logger.LogError("Discography sync for album {AlbumId} failed to save the album: {Message}", albumId, saveAlbum.Message);
-				break;
-			default:
-				logger.LogError("Discography sync for album {AlbumId} failed: {Error}", albumId, error);
-				break;
-		}
+			UnableToConnectToCatalogueError connectToCatalogue => $"The catalogue could not be read: {connectToCatalogue.Message}",
+			UnableToFindAlbumError => "The album is not in the catalogue",
+			UnableToConnectToDiscographyError connectToDiscography => $"The discography could not be read: {connectToDiscography.Message}",
+			UnableToFindDiscographyAlbumError => "The discography has no matching album",
+			UnableToSaveArtistError saveArtist => $"An artist could not be saved: {saveArtist.Message}",
+			UnableToSaveAlbumError saveAlbum => $"The album could not be saved: {saveAlbum.Message}",
+			_ => error.ToString() ?? error.GetType().Name,
+		};
 	}
 }

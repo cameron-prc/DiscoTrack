@@ -107,6 +107,14 @@ public class Job
 		}
 	}
 
+	/// <summary>The same work as a new job, asked for by someone. This job is left as it is.</summary>
+	public Job Fresh()
+	{
+		var now = DateTime.UtcNow;
+
+		return new Job(Guid.CreateVersion7(), Type, Lane, JobPriority.Requested, JobStatus.Pending, TargetId, 0, null, null, now, now, null, null);
+	}
+
 	public void MarkAsStarted()
 	{
 		var now = DateTime.UtcNow;

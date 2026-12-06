@@ -12,12 +12,14 @@ public class SyncListenHistoryJobHandler(ISyncListenHistoryService syncListenHis
 
 		if (result.IsLeft)
 		{
-			foreach (var error in result.GetLeft)
+			var errors = result.GetLeft.Select(Describe).ToList();
+
+			foreach (var error in errors)
 			{
-				LogError(error);
+				logger.LogError("Listen history sync failed: {Error}", error);
 			}
 
-			throw new JobRetryException($"Listen history sync failed with {result.GetLeft.Count} errors");
+			throw new JobRetryException($"Listen history sync failed with {errors.Count} errors", errors);
 		}
 
 		var response = result.GetRight;
@@ -32,12 +34,14 @@ public class SyncListenHistoryJobHandler(ISyncListenHistoryService syncListenHis
 
 		if (resolution.IsLeft)
 		{
-			foreach (var error in resolution.GetLeft)
+			var errors = resolution.GetLeft.Select(error => $"The added plays could not be resolved: {error}").ToList();
+
+			foreach (var error in errors)
 			{
-				logger.LogError("Listen history sync failed to resolve the added plays: {Error}", error);
+				logger.LogError("Listen history sync failed: {Error}", error);
 			}
 
-			throw new JobRetryException($"Listen history sync copied {response.AddedPlays.Count} plays but could not resolve them");
+			throw new JobRetryException($"Listen history sync copied {response.AddedPlays.Count} plays but could not resolve them", errors);
 		}
 
 		logger.LogInformation(
@@ -47,22 +51,14 @@ public class SyncListenHistoryJobHandler(ISyncListenHistoryService syncListenHis
 			resolution.GetRight.CreatedAlbums.Count);
 	}
 
-	private void LogError(ISyncListenHistoryError error)
+	private static string Describe(ISyncListenHistoryError error)
 	{
-		switch (error)
+		return error switch
 		{
-			case UnableToReadListenHistoryError readListenHistory:
-				logger.LogError("Listen history sync failed to read the plays already copied: {Message}", readListenHistory.Message);
-				break;
-			case UnableToReadListenHistorySourceError readSource:
-				logger.LogError("Listen history sync failed to read plays from the provider: {Message}", readSource.Message);
-				break;
-			case UnableToSavePlaysError savePlays:
-				logger.LogError("Listen history sync failed to save plays: {Message}", savePlays.Message);
-				break;
-			default:
-				logger.LogError("Listen history sync failed: {Error}", error);
-				break;
-		}
+			UnableToReadListenHistoryError readListenHistory => $"The plays already copied could not be read: {readListenHistory.Message}",
+			UnableToReadListenHistorySourceError readSource => $"Plays could not be read from the provider: {readSource.Message}",
+			UnableToSavePlaysError savePlays => $"Plays could not be saved: {savePlays.Message}",
+			_ => error.ToString() ?? error.GetType().Name,
+		};
 	}
 }

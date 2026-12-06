@@ -5,6 +5,7 @@ using DiscoTrack.Infrastructure.Sqlite.Migrations;
 using DiscoTrack.Infrastructure.Tests.Sqlite;
 using DiscoTrack.Jobs;
 using DiscoTrack.Jobs.JobHandlers;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -49,6 +50,14 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	public void AddJobBackgroundService_registers_it_as_the_hosted_service()
 	{
 		Assert.IsType<JobBackgroundService>(_service);
+	}
+
+	[Fact]
+	public void AddJobBackgroundService_binds_the_job_limits_from_configuration()
+	{
+		var settings = _provider.GetRequiredService<JobSettings>();
+
+		Assert.Equal((TimeSpan.FromMinutes(45), TimeSpan.FromDays(7)), (settings.TimeLimit, settings.KeepHistoryFor));
 	}
 
 	[Fact]
@@ -240,11 +249,23 @@ public sealed class JobBackgroundServiceTests : IDisposable
 			.AddScoped(_ => MockListenHistoryHandler())
 			.AddScoped(_ => Mock.Of<ISyncPlaylistsJobHandler>())
 			.AddScoped(_ => Mock.Of<ISyncPlaylistJobHandler>())
+			.AddScoped(_ => Mock.Of<ITrimJobHistoryJobHandler>())
 			.AddScoped<IJobRunner, JobRunner>()
 			.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
-			.AddJobBackgroundService();
+			.AddJobBackgroundService(Configuration());
 		configure?.Invoke(services);
 		return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+	}
+
+	private static IConfiguration Configuration()
+	{
+		return new ConfigurationBuilder()
+			.AddInMemoryCollection(new Dictionary<string, string?>
+			{
+				["Jobs:TimeLimit"] = "00:45:00",
+				["Jobs:KeepHistoryFor"] = "7.00:00:00",
+			})
+			.Build();
 	}
 
 	private ISyncLibraryHandler MockHandler()
@@ -282,7 +303,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 
 	private async Task<Job> Stored(Job job)
 	{
-		return (await _queue.GetRecent(100, CancellationToken.None)).Single(stored => stored.Id == job.Id);
+		return (await _queue.Get(job.Id, CancellationToken.None))!;
 	}
 
 	// The outcome is stored just after the handler returns, so the test waits for it to appear

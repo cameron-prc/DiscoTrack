@@ -1,0 +1,142 @@
+@page "/jobs/{Id:guid}"
+@inject IJobQueue JobQueue
+@inject IJobAttempts JobAttempts
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
+
+@if (_loading)
+{
+	<p>Loading</p>
+}
+else if (_job is null)
+{
+	<PageTitle>Job not found</PageTitle>
+	<p>Job not found</p>
+}
+else
+{
+	<PageTitle>@_job.Type job</PageTitle>
+
+	<h1><JobTarget Job="_job" /></h1>
+
+	<p><a href="/jobs">All jobs</a></p>
+
+	<ul>
+		<li>status: @Status(_job)</li>
+		<li>priority: @_job.Priority</li>
+		<li>lane: @_job.Lane</li>
+		<li>attempts: @_job.Attempts of @JobRetryPolicy.MaxAttempts</li>
+		<li>queued: @Local(_job.CreatedAt)</li>
+		<li>last changed: @Local(_job.UpdatedAt)</li>
+		@if (_job.LastError is { } lastError)
+		{
+			<li>last error: @lastError</li>
+		}
+	</ul>
+
+	<button @onclick="Load">Refresh</button>
+	@if (_job.Status == JobStatus.Failed)
+	{
+		<button @onclick="Retry">Retry</button>
+	}
+
+	<h2>Attempts</h2>
+
+	@if (_attempts.Count == 0)
+	{
+		<p>@(_job.Attempts == 0 ? "The job has not run yet." : "No record was kept of this job's attempts.")</p>
+	}
+	else
+	{
+		<table>
+			<thead>
+				<tr>
+					<th>Attempt</th>
+					<th>Started</th>
+					<th>Finished</th>
+					<th>Took</th>
+					<th>Outcome</th>
+					<th>Errors</th>
+				</tr>
+			</thead>
+			<tbody>
+				@foreach (var attempt in _attempts)
+				{
+					<tr>
+						<td>@attempt.Number</td>
+						<td>@Local(attempt.StartedAt)</td>
+						<td>@Local(attempt.FinishedAt)</td>
+						<td>@((attempt.FinishedAt - attempt.StartedAt).ToString(@"hh\:mm\:ss"))</td>
+						<td>@Outcome(attempt.Outcome)</td>
+						<td>
+							@if (attempt.Errors.Count > 0)
+							{
+								<ul>
+									@foreach (var error in attempt.Errors)
+									{
+										<li>@error</li>
+									}
+								</ul>
+							}
+						</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	}
+}
+
+@code {
+	[Parameter]
+	public Guid Id { get; set; }
+
+	private bool _loading = true;
+	private Job? _job;
+	private IReadOnlyList<JobAttempt> _attempts = [];
+
+	protected override async Task OnParametersSetAsync()
+	{
+		await Load();
+	}
+
+	private async Task Load()
+	{
+		_job = await JobQueue.Get(Id, CancellationToken.None);
+		_attempts = _job is null ? [] : await JobAttempts.GetForJob(Id, CancellationToken.None);
+		_loading = false;
+	}
+
+	// The failed job is left as it is: the same work is queued as a new job, which the jobs page then shows
+	private async Task Retry()
+	{
+		if (_job is null)
+		{
+			return;
+		}
+
+		await JobQueue.Enqueue(_job.Fresh(), CancellationToken.None);
+		Navigation.NavigateTo("/jobs");
+	}
+
+	private static string Status(Job job)
+	{
+		return job is { Status: JobStatus.Pending, NotBefore: { } notBefore }
+			? $"Waiting to run again at {Local(notBefore)}"
+			: job.Status.ToString();
+	}
+
+	private static string Outcome(JobAttemptOutcome outcome)
+	{
+		return outcome switch
+		{
+			JobAttemptOutcome.WillRetry => "Failed, to be tried again",
+			JobAttemptOutcome.Interrupted => "Stopped part way",
+			_ => outcome.ToString(),
+		};
+	}
+
+	private static string Local(DateTime time)
+	{
+		return time.ToLocalTime().ToString("dd/MM/yyyy HH:mm:ss");
+	}
+}

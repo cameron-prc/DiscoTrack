@@ -12,12 +12,14 @@ public class SyncPlaylistsJobHandler(ISyncPlaylistsService syncPlaylists, IJobQu
 
 		if (result.IsLeft)
 		{
-			foreach (var error in result.GetLeft)
+			var errors = result.GetLeft.Select(error => error.ToString() ?? error.GetType().Name).ToList();
+
+			foreach (var error in errors)
 			{
 				logger.LogError("Playlists sync failed: {Error}", error);
 			}
 
-			throw new JobRetryException($"Playlists sync failed with {result.GetLeft.Count} errors");
+			throw new JobRetryException($"Playlists sync failed with {errors.Count} errors", errors);
 		}
 
 		var response = result.GetRight;
