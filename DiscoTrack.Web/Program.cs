@@ -1,3 +1,4 @@
+using MudBlazor.Services;
 using DiscoTrack;
 using DiscoTrack.Infrastructure;
 using DiscoTrack.Infrastructure.Sqlite;
@@ -10,7 +11,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 builder.Services.AddRazorComponents()
-    .AddInteractiveServerComponents();
+		.AddInteractiveServerComponents();
 
 builder.Services
 	.AddSqlite(builder.Configuration)
@@ -30,7 +31,8 @@ builder.Services
 	.AddJobs()
 	.AddSqliteJobQueue()
 	.AddSchedules(builder.Configuration)
-	.AddJobBackgroundService(builder.Configuration);
+	.AddJobBackgroundService(builder.Configuration)
+	.AddMudServices();
 
 var app = builder.Build();
 
@@ -62,6 +64,6 @@ app.MapGet("/oauth/{provider}/callback", async (string provider, string? code, s
 app.MapImages();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode();
+		.AddInteractiveServerRenderMode();
 
 app.Run();
