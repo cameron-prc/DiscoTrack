@@ -1,0 +1,33 @@
+@if (_missing)
+{
+	<div class="cover cover-placeholder">
+		<MudIcon Icon="@PlaceholderIcon" Size="Size.Large" />
+	</div>
+}
+else
+{
+	<img class="cover" src="@Src" alt="@Alt" loading="lazy" @onerror="ShowPlaceholder" />
+}
+
+@code {
+	[Parameter, EditorRequired] public string Src { get; set; } = "";
+	[Parameter, EditorRequired] public string Alt { get; set; } = "";
+	[Parameter] public string PlaceholderIcon { get; set; } = Icons.Material.Filled.Album;
+
+	private bool _missing;
+	private string? _shownSrc;
+
+	protected override void OnParametersSet()
+	{
+		if (_shownSrc != Src)
+		{
+			_shownSrc = Src;
+			_missing = false;
+		}
+	}
+
+	private void ShowPlaceholder()
+	{
+		_missing = true;
+	}
+}

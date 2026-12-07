@@ -33,6 +33,11 @@ public class Album
 			.ToList();
 	}
 
+	public ExternalId? GetExternalId(Provider provider)
+	{
+		return ExternalIds.FirstOrDefault(id => id.Provider == provider);
+	}
+
 	public override string ToString()
 	{
 		var artistName = IsCompilation ? "Various Artists" : PrimaryArtist()?.Name;

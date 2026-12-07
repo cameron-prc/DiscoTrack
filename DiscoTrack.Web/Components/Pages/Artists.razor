@@ -12,45 +12,48 @@
 else
 {
 	<p>count: @_artists.Count</p>
-	<table>
-		<thead>
-			<tr>
-				<th>Name</th>
-				<th>Albums</th>
-			</tr>
-		</thead>
-		<tbody>
-			@foreach (var artist in _artists)
-			{
-				<tr>
-					<td><a href="/artists/@artist.Id">@artist.DisplayName</a></td>
-					<td>@AlbumCount(artist)</td>
-				</tr>
-			}
-		</tbody>
-	</table>
+	<TileGrid>
+		@foreach (var artist in _artists)
+		{
+			<Tile @key="artist.Id" Href="@($"/artists/{artist.Id}")" ImageSrc="@($"/images/artists/{artist.Id}")"
+						Title="@artist.Name" Subtitle="@TrackingOverview(artist)" PlaceholderIcon="@Icons.Material.Filled.Person" />
+		}
+	</TileGrid>
 }
 
 @code {
 	private bool _loading = true;
 	private IReadOnlyList<Artist> _artists = [];
-	private Dictionary<ArtistId, int> _albumCounts = [];
+	private Dictionary<ArtistId, AlbumCounts> _albumCounts = [];
 
 	protected override async Task OnInitializedAsync()
 	{
 		_artists = (await Catalogue.GetArtists(CancellationToken.None))
 			.Where(artist => artist.Tracked)
+			.OrderBy(artist => artist.Name)
 			.ToList();
 		var albums = await Catalogue.GetAlbums(CancellationToken.None);
+
+		// Counted once per artist here, so drawing a tile does not walk every album again
 		_albumCounts = albums
-			.SelectMany(album => album.Artists)
-			.GroupBy(credit => credit.Artist.Id)
-			.ToDictionary(group => group.Key, group => group.Count());
+			.SelectMany(album => album.Artists.Select(credit => (ArtistId: credit.Artist.Id, Album: album)))
+			.GroupBy(credit => credit.ArtistId, credit => credit.Album)
+			.ToDictionary(
+				artistAlbums => artistAlbums.Key,
+				artistAlbums => new AlbumCounts(
+					Total: artistAlbums.Count(),
+					Tracked: artistAlbums.Count(album => album.Tracked),
+					TrackedAndOwned: artistAlbums.Count(album => album.Tracked && album.GetExternalId(Provider.Subsonic) is not null)));
 		_loading = false;
 	}
 
-	private int AlbumCount(Artist artist)
+	// Owned of tracked, then every album the artist is credited on
+	private string TrackingOverview(Artist artist)
 	{
-		return _albumCounts.GetValueOrDefault(artist.Id);
+		var counts = _albumCounts.GetValueOrDefault(artist.Id, new AlbumCounts(0, 0, 0));
+
+		return $"{counts.TrackedAndOwned}/{counts.Tracked} ({counts.Total} total)";
 	}
+
+	private record AlbumCounts(int Total, int Tracked, int TrackedAndOwned);
 }
