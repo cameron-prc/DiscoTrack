@@ -3,26 +3,26 @@
 
 <PageTitle>Artists</PageTitle>
 
-<h1>Artists</h1>
+<MudText Typo="Typo.h4">Artists</MudText>
 
 @if (_loading)
 {
-	<p>Loading</p>
+	<MudProgressLinear Indeterminate="true" />
+	return;
 }
-else
-{
-	<p>count: @_artists.Count</p>
-	<TileGrid>
-		@foreach (var artist in _artists)
-		{
-			var owned = OwnedPercentage(artist);
 
-			<Tile @key="artist.Id" Href="@($"/artists/{artist.Id}")" ImageSrc="@($"/images/artists/{artist.Id}")"
-						Title="@artist.Name" Subtitle="@TrackingOverview(artist)" PlaceholderIcon="@Icons.Material.Filled.Person"
-						Badge="@(owned is { } percentage ? $"{percentage}%" : null)" BadgeColor="@OwnedColor(owned ?? 0)" />
-		}
-	</TileGrid>
-}
+<MudText Typo="Typo.body2" Class="mud-text-secondary mb-6">@_artists.Count tracked artists</MudText>
+
+<TileGrid>
+	@foreach (var artist in _artists)
+	{
+		var owned = OwnedPercentage(artist);
+
+		<Tile @key="artist.Id" Href="@($"/artists/{artist.Id}")" ImageSrc="@($"/images/artists/{artist.Id}")"
+					Title="@artist.Name" Subtitle="@TrackingOverview(artist)" PlaceholderIcon="@Icons.Material.Filled.Person"
+					Badge="@(owned is { } percentage ? $"{percentage}%" : null)" BadgeColor="@OwnedColor(owned ?? 0)" />
+	}
+</TileGrid>
 
 @code {
 	private bool _loading = true;
