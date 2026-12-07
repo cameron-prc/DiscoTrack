@@ -1,0 +1,17 @@
+<MudNavMenu>
+	<MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Home">Home</MudNavLink>
+	<MudNavLink Href="/albums" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Album">Albums</MudNavLink>
+	<MudNavLink Href="/artists" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Groups">Artists</MudNavLink>
+
+	<MudNavLink Href="/jobs" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Sync">Jobs</MudNavLink>
+
+	<MudNavGroup Title="Import" Icon="@Icons.Material.Filled.Download" Expanded="true">
+		<MudNavLink Href="/playlists" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.QueueMusic">Playlists</MudNavLink>
+		<MudNavLink Href="/listen-history" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.History">Listen history</MudNavLink>
+	</MudNavGroup>
+
+	<MudNavGroup Title="Connections" Icon="@Icons.Material.Filled.Link" Expanded="true">
+		<MudNavLink Href="/spotify" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Headphones">Spotify</MudNavLink>
+		<MudNavLink Href="/youtube" Match="NavLinkMatch.Prefix" Icon="@Icons.Custom.Brands.YouTube">YouTube</MudNavLink>
+	</MudNavGroup>
+</MudNavMenu>
