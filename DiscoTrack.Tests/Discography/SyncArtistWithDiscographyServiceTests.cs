@@ -256,7 +256,7 @@ public class SyncArtistWithDiscographyServiceTests
 	}
 
 	[Fact]
-	public async Task Adds_a_discography_album_the_catalogue_does_not_hold_as_an_untracked_album()
+	public async Task Adds_a_discography_album_the_catalogue_does_not_hold_as_a_tracked_album()
 	{
 		SetupDiscography(DiscographyLateralus, DiscographyUndertow);
 
@@ -266,7 +266,7 @@ public class SyncArtistWithDiscographyServiceTests
 		Assert.Equal("Undertow", created.Title);
 		Assert.Equal(1993, created.Year);
 		Assert.False(created.IsCompilation);
-		Assert.False(created.Tracked);
+		Assert.True(created.Tracked);
 		Assert.Equal([DiscographyUndertow.ReleaseGroupId], created.ExternalIds);
 		var credit = Assert.Single(created.Artists);
 		Assert.Same(_tool, credit.Artist);

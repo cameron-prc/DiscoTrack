@@ -260,6 +260,8 @@ public class SyncArtistWithDiscographyService(
 		};
 	}
 
+	// The albums come from the discography of the artist being synced, which the sync has made a tracked artist.
+	// A tracked artist's albums are tracked from the start; the other artists credited on them are not.
 	private static Album BuildAlbum(DiscographyAlbum discographyAlbum, IReadOnlyDictionary<ExternalId, Artist> artistsLookup)
 	{
 		return new Album
@@ -267,7 +269,7 @@ public class SyncArtistWithDiscographyService(
 			Title = discographyAlbum.Title,
 			Year = discographyAlbum.Year!.Value,
 			IsCompilation = discographyAlbum.IsCompilation,
-			Tracked = false,
+			Tracked = true,
 			ExternalIds = [discographyAlbum.ReleaseGroupId],
 			Artists = discographyAlbum.Artists
 					.DistinctBy(discographyArtist => discographyArtist.Id)
