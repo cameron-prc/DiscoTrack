@@ -258,6 +258,11 @@ public class SubsonicLibrarySourceTests
 			return Task.FromResult(Indexes);
 		}
 
+		public Task<CoverArt?> GetCoverArt(string id, int size, CancellationToken ct)
+		{
+			return Task.FromResult<CoverArt?>(null);
+		}
+
 		public Task<IReadOnlyList<Child>> Search3(string query, int songCount, int songOffset, CancellationToken ct)
 		{
 			SongRequests.Add((query, songCount, songOffset));

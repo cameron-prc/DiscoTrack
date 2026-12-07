@@ -488,3 +488,4 @@ $RECYCLE.BIN/
 
 # Data Protection key ring that encrypts stored provider tokens
 keys/
+/DiscoTrack.Web/images/

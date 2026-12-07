@@ -37,6 +37,32 @@ public class DependencyInjectionTests
 	}
 
 	[Fact]
+	public void AddSubsonicImages_resolves_the_image_source_and_cache_with_the_settings_from_configuration()
+	{
+		var configuration = new ConfigurationBuilder()
+			.AddInMemoryCollection(new Dictionary<string, string?>
+			{
+				[$"{SubsonicOptions.Section}:BaseUrl"] = TestSubsonicOptions.BaseUrl,
+				[$"{SubsonicOptions.Section}:Username"] = TestSubsonicOptions.Username,
+				[$"{SubsonicOptions.Section}:Salt"] = TestSubsonicOptions.Salt,
+				[$"{SubsonicOptions.Section}:Token"] = TestSubsonicOptions.Token,
+				["Images:Path"] = "covers",
+				["Images:Size"] = "300",
+			})
+			.Build();
+		using var provider = new ServiceCollection()
+			.AddSubsonicLibrarySource(configuration)
+			.AddSubsonicImages(configuration)
+			.BuildServiceProvider();
+		using var scope = provider.CreateScope();
+
+		Assert.IsType<DiscoTrack.Infrastructure.Images.SubsonicImageSource>(scope.ServiceProvider.GetRequiredService<DiscoTrack.Images.IImageSource>());
+		Assert.IsType<DiscoTrack.Infrastructure.Images.FileImageCache>(scope.ServiceProvider.GetRequiredService<DiscoTrack.Images.IImageCache>());
+		var settings = scope.ServiceProvider.GetRequiredService<DiscoTrack.Images.ImageSettings>();
+		Assert.Equal(("covers", 300, TimeSpan.FromDays(1)), (settings.Path, settings.Size, settings.RecheckMissingAfter));
+	}
+
+	[Fact]
 	public void AddMusicBrainzDiscographySource_resolves_a_discography_source()
 	{
 		using var provider = BuildMusicBrainzProvider(TestMusicBrainzOptions.Contact);

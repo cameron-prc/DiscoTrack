@@ -1,6 +1,8 @@
 using DiscoTrack.Discography;
 using DiscoTrack.Discography.SyncAlbumWithDiscography;
 using DiscoTrack.Discography.SyncArtistWithDiscography;
+using DiscoTrack.Images;
+using DiscoTrack.Images.GetImage;
 using DiscoTrack.Jobs;
 using DiscoTrack.Jobs.JobHandlers;
 using DiscoTrack.Library.SyncLibrary;
@@ -17,6 +19,14 @@ namespace DiscoTrack;
 
 public static class DependencyInjection
 {
+	public static IServiceCollection AddImages(this IServiceCollection services)
+	{
+		services.TryAddSingleton(TimeProvider.System);
+		services.TryAddSingleton(new ImageSettings());
+		services.AddScoped<IGetImageService, GetImageService>();
+		return services;
+	}
+
 	public static IServiceCollection AddJobs(this IServiceCollection services)
 	{
 		services.TryAddSingleton(TimeProvider.System);

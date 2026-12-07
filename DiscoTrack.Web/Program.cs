@@ -3,6 +3,7 @@ using DiscoTrack.Infrastructure;
 using DiscoTrack.Infrastructure.Sqlite;
 using DiscoTrack.Infrastructure.Sqlite.Migrations;
 using DiscoTrack.Connections;
+using DiscoTrack.Web;
 using DiscoTrack.Web.Components;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,6 +16,8 @@ builder.Services
 	.AddSqlite(builder.Configuration)
 	.AddSqliteCatalogue()
 	.AddSubsonicLibrarySource(builder.Configuration)
+	.AddImages()
+	.AddSubsonicImages(builder.Configuration)
 	.AddMusicBrainzDiscographySource(builder.Configuration)
 	.AddProviderTokens(builder.Configuration)
 	.AddSpotifyConnection(builder.Configuration)
@@ -56,6 +59,7 @@ app.MapGet("/oauth/{provider}/callback", async (string provider, string? code, s
 	return Results.Redirect(result.IsRight ? page : $"{page}?failure={Uri.EscapeDataString(result.GetLeft[0].GetType().Name)}");
 });
 
+app.MapImages();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

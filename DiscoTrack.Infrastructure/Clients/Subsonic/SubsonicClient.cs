@@ -11,6 +11,8 @@ public class SubsonicClient(HttpClient http, IOptions<SubsonicOptions> options) 
 	private const string RestPrefix = "rest";
 	private const string JsonFormat = "json";
 	private const string StatusOk = "ok";
+	private const string JsonMediaType = "application/json";
+	private const int NotFoundErrorCode = 70;
 
 	private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -51,6 +53,36 @@ public class SubsonicClient(HttpClient http, IOptions<SubsonicOptions> options) 
 		var response = await Get<Search3Response>(SubsonicRoutes.Search3, parameters, ct);
 
 		return response.SearchResult3?.Song ?? [];
+	}
+
+	// A picture comes back as its bytes. Anything that went wrong comes back as the usual JSON, still with a 200.
+	public async Task<CoverArt?> GetCoverArt(string id, int size, CancellationToken ct)
+	{
+		var query = new Dictionary<string, string>
+		{
+			["id"] = id,
+			["size"] = size.ToString(),
+		};
+
+		using var response = await http.GetAsync(BuildUrl(SubsonicRoutes.GetCoverArt, query), ct);
+		response.EnsureSuccessStatusCode();
+
+		var contentType = response.Content.Headers.ContentType?.MediaType;
+
+		if (contentType != JsonMediaType)
+		{
+			return new CoverArt(await response.Content.ReadAsByteArrayAsync(ct), contentType ?? "application/octet-stream");
+		}
+
+		var envelope = await response.Content.ReadFromJsonAsync<SubsonicEnvelope<EmptyResponse>>(Json, ct);
+		var error = envelope?.Response.Error;
+
+		if (error?.Code == NotFoundErrorCode)
+		{
+			return null;
+		}
+
+		throw new SubsonicException(error?.Message ?? "Subsonic returned no picture and no error.");
 	}
 
 	private async Task<T> Get<T>(string method, IReadOnlyDictionary<string, string> query, CancellationToken ct) where T : SubsonicResponse

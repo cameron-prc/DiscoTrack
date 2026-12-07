@@ -161,4 +161,37 @@ public class SubsonicClientTests
 		Assert.Equal(TestSubsonicOptions.Salt, query["s"]);
 		Assert.Equal(TestSubsonicOptions.Token, query["t"]);
 	}
+
+	[Fact]
+	public async Task GetCoverArt_requests_the_id_at_the_size_and_returns_the_picture_with_its_type()
+	{
+		byte[] picture = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+		_http.WhenPathContains("getCoverArt", picture, "image/jpeg");
+
+		var coverArt = await Client().GetCoverArt("al-2Yk8cVdTZbyZNQJ2w8JkZm", 600, CancellationToken.None);
+
+		var query = HttpUtility.ParseQueryString(_http.Requests.Single().RequestUri!.Query);
+		Assert.Equal(("al-2Yk8cVdTZbyZNQJ2w8JkZm", "600"), (query["id"], query["size"]));
+		Assert.NotNull(coverArt);
+		Assert.Equal(picture, coverArt.Content);
+		Assert.Equal("image/jpeg", coverArt.ContentType);
+	}
+
+	[Fact]
+	public async Task GetCoverArt_returns_null_when_subsonic_has_no_picture_under_the_id()
+	{
+		_http.WhenPathContains("getCoverArt", Fixtures.Read("subsonic/error-artwork-not-found.json"));
+
+		Assert.Null(await Client().GetCoverArt("ar-unknown", 600, CancellationToken.None));
+	}
+
+	[Fact]
+	public async Task GetCoverArt_throws_the_message_of_any_other_error()
+	{
+		_http.WhenPathContains("getCoverArt", Fixtures.Read("subsonic/error-auth.json"));
+
+		var exception = await Assert.ThrowsAsync<SubsonicException>(() => Client().GetCoverArt("al-1", 600, CancellationToken.None));
+
+		Assert.Equal("Wrong username or password", exception.Message);
+	}
 }

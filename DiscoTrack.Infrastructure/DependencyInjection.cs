@@ -8,6 +8,7 @@ using DiscoTrack.Infrastructure.Clients.Subsonic;
 using DiscoTrack.Infrastructure.Clients.YouTube;
 using DiscoTrack.Infrastructure.Connections;
 using DiscoTrack.Infrastructure.Discography;
+using DiscoTrack.Infrastructure.Images;
 using DiscoTrack.Infrastructure.Jobs;
 using DiscoTrack.Infrastructure.Library;
 using DiscoTrack.Infrastructure.ListenHistory;
@@ -15,6 +16,7 @@ using DiscoTrack.Infrastructure.Playlists;
 using DiscoTrack.Infrastructure.Schedules;
 using DiscoTrack.Infrastructure.Sqlite;
 using DiscoTrack.Infrastructure.Tokens;
+using DiscoTrack.Images;
 using DiscoTrack.Jobs;
 using DiscoTrack.Library;
 using DiscoTrack.ListenHistory;
@@ -39,6 +41,17 @@ public static class DependencyInjection
 		services.AddHttpClient<ISubsonicClient, SubsonicClient>((provider, http) =>
 			http.BaseAddress = new Uri(provider.GetRequiredService<IOptions<SubsonicOptions>>().Value.BaseUrl.TrimEnd('/') + "/"));
 		services.AddScoped<ILibrarySource, SubsonicLibrarySource>();
+		return services;
+	}
+
+	/// <summary>Album and artist pictures from the Subsonic library, kept in the folder in configuration. Needs AddSubsonicLibrarySource.</summary>
+	public static IServiceCollection AddSubsonicImages(this IServiceCollection services, IConfiguration configuration)
+	{
+		var settings = configuration.GetSection(ImageSettings.Section).Get<ImageSettings>() ?? new ImageSettings();
+
+		services.Replace(ServiceDescriptor.Singleton(settings));
+		services.AddScoped<IImageSource, SubsonicImageSource>();
+		services.AddSingleton<IImageCache, FileImageCache>();
 		return services;
 	}
 

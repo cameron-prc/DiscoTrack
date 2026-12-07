@@ -117,6 +117,22 @@ public class DependencyInjectionTests
 		Assert.Equal((TimeSpan.FromHours(2), TimeSpan.FromDays(30)), (scope.ServiceProvider.GetRequiredService<JobSettings>().TimeLimit, scope.ServiceProvider.GetRequiredService<JobSettings>().KeepHistoryFor));
 	}
 
+	[Fact]
+	public void AddImages_resolves_the_image_service_with_the_default_settings()
+	{
+		using var provider = new ServiceCollection()
+			.AddSingleton(Mock.Of<ICatalogue>())
+			.AddSingleton(Mock.Of<DiscoTrack.Images.IImageSource>())
+			.AddSingleton(Mock.Of<DiscoTrack.Images.IImageCache>())
+			.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
+			.AddImages()
+			.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+		using var scope = provider.CreateScope();
+
+		Assert.IsType<DiscoTrack.Images.GetImage.GetImageService>(scope.ServiceProvider.GetRequiredService<DiscoTrack.Images.GetImage.IGetImageService>());
+		Assert.Equal(600, scope.ServiceProvider.GetRequiredService<DiscoTrack.Images.ImageSettings>().Size);
+	}
+
 	private static ServiceProvider BuildProvider()
 	{
 		return new ServiceCollection()
