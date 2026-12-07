@@ -1,0 +1,32 @@
+.tile {
+  border: 1px solid;
+  border-radius: 8px;
+  border-color: gainsboro;
+}
+
+.tile-details {
+  padding: 5px;
+}
+
+.tile-subtitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  color: darkgrey;
+}
+
+.cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 8px 8px 0 0;
+}
+
+.cover-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--mud-palette-background-gray);
+}

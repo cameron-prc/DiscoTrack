@@ -1,10 +1,29 @@
 <a class="tile" href="@Href">
-	<CoverImage Src="@ImageSrc" Alt="@Title" PlaceholderIcon="@PlaceholderIcon" />
-	<MudText Typo="Typo.subtitle2" Class="tile-title">@Title</MudText>
-	@if (Subtitle is not null)
+
+	@if (_usingPlaceholder)
 	{
-		<MudText Typo="Typo.caption">@Subtitle</MudText>
+		<div class="cover cover-placeholder">
+			<MudIcon Icon="@PlaceholderIcon" Size="Size.Large" />
+		</div>
 	}
+	else
+	{
+		<img class="cover" src="@ImageSrc" alt="@Title" loading="lazy" @onerror="UsePlaceholder" />
+	}
+
+	<div class="tile-details">
+		<MudText Typo="Typo.subtitle2" Class="tile-title">@Title</MudText>
+		@if (Subtitle is not null || Badge is not null)
+		{
+			<div class="tile-subtitle">
+				<MudText Typo="Typo.caption">@Subtitle</MudText>
+				@if (Badge is not null)
+				{
+					<MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@BadgeColor" Class="ma-0">@Badge</MudChip>
+				}
+			</div>
+		}
+	</div>
 </a>
 
 @code {
@@ -12,5 +31,23 @@
 	[Parameter, EditorRequired] public string ImageSrc { get; set; } = "";
 	[Parameter, EditorRequired] public string Title { get; set; } = "";
 	[Parameter] public string? Subtitle { get; set; }
+	[Parameter] public string? Badge { get; set; }
+	[Parameter] public Color BadgeColor { get; set; } = Color.Default;
 	[Parameter] public string PlaceholderIcon { get; set; } = Icons.Material.Filled.Album;
+
+	private bool _usingPlaceholder;
+
+	protected override void OnParametersSet()
+	{
+		if (ImageSrc is not null)
+		{
+			_usingPlaceholder = false;
+		}
+	}
+
+	private void UsePlaceholder()
+	{
+		_usingPlaceholder = true;
+	}
 }
+

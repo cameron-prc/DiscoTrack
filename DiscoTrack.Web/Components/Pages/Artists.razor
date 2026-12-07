@@ -15,8 +15,11 @@ else
 	<TileGrid>
 		@foreach (var artist in _artists)
 		{
+			var owned = OwnedPercentage(artist);
+
 			<Tile @key="artist.Id" Href="@($"/artists/{artist.Id}")" ImageSrc="@($"/images/artists/{artist.Id}")"
-						Title="@artist.Name" Subtitle="@TrackingOverview(artist)" PlaceholderIcon="@Icons.Material.Filled.Person" />
+						Title="@artist.Name" Subtitle="@TrackingOverview(artist)" PlaceholderIcon="@Icons.Material.Filled.Person"
+						Badge="@(owned is { } percentage ? $"{percentage}%" : null)" BadgeColor="@OwnedColor(owned ?? 0)" />
 		}
 	</TileGrid>
 }
@@ -54,6 +57,21 @@ else
 
 		return $"{counts.TrackedAndOwned}/{counts.Tracked} ({counts.Total} total)";
 	}
+
+	// How much of the artist's tracked albums the library holds; nothing when no album is tracked
+	private int? OwnedPercentage(Artist artist)
+	{
+		var counts = _albumCounts.GetValueOrDefault(artist.Id, new AlbumCounts(0, 0, 0));
+
+		return counts.Tracked == 0 ? null : counts.TrackedAndOwned * 100 / counts.Tracked;
+	}
+
+	private static Color OwnedColor(int percentage) => percentage switch
+	{
+		100 => Color.Success,
+		0 => Color.Error,
+		_ => Color.Warning
+	};
 
 	private record AlbumCounts(int Total, int Tracked, int TrackedAndOwned);
 }
