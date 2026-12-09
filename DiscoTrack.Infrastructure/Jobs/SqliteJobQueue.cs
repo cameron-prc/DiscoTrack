@@ -78,6 +78,13 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		LIMIT @Limit
 		""";
 
+	private const string SelectScheduledRuns = "SELECT JobType, LastRunAt FROM ScheduleRuns";
+
+	private const string UpsertScheduledRun = """
+		INSERT INTO ScheduleRuns (JobType, LastRunAt) VALUES (@JobType, @LastRunAt)
+		ON CONFLICT (JobType) DO UPDATE SET LastRunAt = excluded.LastRunAt
+		""";
+
 	private readonly string _connectionString = options.Value.ConnectionString;
 	// Holds at most one signal: however many jobs arrive while the worker is busy, it looks again once
 	private readonly SemaphoreSlim _work = new(0, 1);
@@ -234,6 +241,29 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		return connection;
 	}
 
+	// A job type this version no longer knows is left out rather than failing every schedule
+	public async Task<IReadOnlyDictionary<JobType, DateTimeOffset>> GetLastScheduledRuns(CancellationToken ct)
+	{
+		await using var connection = await Open(ct);
+
+		return (await connection.QueryAsync<ScheduledRunRow>(SelectScheduledRuns))
+			.Where(row => Enum.TryParse<JobType>(row.JobType, out _))
+			.ToDictionary(
+				row => Enum.Parse<JobType>(row.JobType),
+				row => DateTimeOffset.Parse(row.LastRunAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind));
+	}
+
+	public async Task SaveLastScheduledRun(JobType jobType, DateTimeOffset ranAt, CancellationToken ct)
+	{
+		await using var connection = await Open(ct);
+
+		await connection.ExecuteAsync(UpsertScheduledRun, new ScheduledRunRow
+		{
+			JobType = jobType.ToString(),
+			LastRunAt = ranAt.ToString("O", CultureInfo.InvariantCulture),
+		});
+	}
+
 	private static JobRow ToRow(Job job)
 	{
 		return new JobRow
@@ -281,6 +311,12 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 	private static DateTime Parse(string time)
 	{
 		return DateTime.Parse(time, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+	}
+
+	private sealed class ScheduledRunRow
+	{
+		public string JobType { get; init; } = "";
+		public string LastRunAt { get; init; } = "";
 	}
 
 	private sealed class PendingCountRow

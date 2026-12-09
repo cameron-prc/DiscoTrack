@@ -13,7 +13,6 @@ using DiscoTrack.Playlists;
 using DiscoTrack.Playlists.AddPlaylist;
 using DiscoTrack.Playlists.ImportPlaylist;
 using DiscoTrack.Playlists.SyncPlaylists;
-using DiscoTrack.Schedules;
 using Moq;
 
 namespace DiscoTrack.Tests;
@@ -104,8 +103,8 @@ public class DependencyInjectionTests
 	{
 		using var scope = BuildProvider().CreateScope();
 
-		Assert.IsType<Scheduler>(scope.ServiceProvider.GetRequiredService<IScheduler>());
-		Assert.Equal(TimeSpan.FromHours(1), scope.ServiceProvider.GetRequiredService<ScheduleSettings>().ListenHistoryEvery);
+		Assert.IsType<JobScheduler>(scope.ServiceProvider.GetRequiredService<IJobScheduler>());
+		Assert.Equal(TimeSpan.FromHours(1), scope.ServiceProvider.GetRequiredService<JobScheduleSettings>().Every[JobType.SyncListenHistory]);
 	}
 
 	[Fact]
@@ -145,7 +144,6 @@ public class DependencyInjectionTests
 			.AddSingleton(Mock.Of<IPlaylists>())
 			.AddSingleton(Mock.Of<IJobQueue>())
 			.AddSingleton(Mock.Of<IJobAttempts>())
-			.AddSingleton(Mock.Of<IScheduleRuns>())
 			.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
 			.AddJobs()
 			.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });

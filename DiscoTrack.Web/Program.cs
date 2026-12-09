@@ -30,7 +30,7 @@ builder.Services
 	.AddSqlitePlaylists()
 	.AddJobs()
 	.AddSqliteJobQueue()
-	.AddSchedules(builder.Configuration)
+	.AddJobSchedules(builder.Configuration)
 	.AddJobBackgroundService(builder.Configuration)
 	.AddMudServices();
 

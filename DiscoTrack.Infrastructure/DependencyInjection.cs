@@ -13,7 +13,6 @@ using DiscoTrack.Infrastructure.Jobs;
 using DiscoTrack.Infrastructure.Library;
 using DiscoTrack.Infrastructure.ListenHistory;
 using DiscoTrack.Infrastructure.Playlists;
-using DiscoTrack.Infrastructure.Schedules;
 using DiscoTrack.Infrastructure.Sqlite;
 using DiscoTrack.Infrastructure.Tokens;
 using DiscoTrack.Images;
@@ -21,7 +20,6 @@ using DiscoTrack.Jobs;
 using DiscoTrack.Library;
 using DiscoTrack.ListenHistory;
 using DiscoTrack.Playlists;
-using DiscoTrack.Schedules;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -190,14 +188,13 @@ public static class DependencyInjection
 	}
 
 	/// <summary>Queues jobs on the intervals in configuration. Jobs are registered separately, with AddJobs.</summary>
-	public static IServiceCollection AddSchedules(this IServiceCollection services, IConfiguration configuration)
+	public static IServiceCollection AddJobSchedules(this IServiceCollection services, IConfiguration configuration)
 	{
-		var settings = configuration.GetSection(ScheduleSettings.Section).Get<ScheduleSettings>() ?? new ScheduleSettings();
+		var settings = configuration.GetSection(JobScheduleSettings.Section).Get<JobScheduleSettings>() ?? new JobScheduleSettings();
 
 		services.Replace(ServiceDescriptor.Singleton(settings));
 		services.TryAddSingleton(TimeProvider.System);
-		services.AddScoped<IScheduleRuns, SqliteScheduleRuns>();
-		services.AddHostedService<SchedulerBackgroundService>();
+		services.AddHostedService<JobSchedulerBackgroundService>();
 		return services;
 	}
 

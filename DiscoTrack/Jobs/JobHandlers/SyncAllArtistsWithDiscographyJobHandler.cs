@@ -1,7 +1,6 @@
 using DiscoTrack.Artists;
 using DiscoTrack.Catalogue;
 using DiscoTrack.Discography;
-using DiscoTrack.Schedules;
 using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Jobs.JobHandlers;
@@ -10,7 +9,7 @@ public class SyncAllArtistsWithDiscographyJobHandler(
 	ICatalogue catalogue,
 	IJobQueue jobQueue,
 	IDiscographySource discographySource,
-	ScheduleSettings scheduleSettings,
+	JobScheduleSettings scheduleSettings,
 	TimeProvider timeProvider,
 	ILogger<SyncAllArtistsWithDiscographyJobHandler> logger) : ISyncAllArtistsWithDiscographyJobHandler
 {

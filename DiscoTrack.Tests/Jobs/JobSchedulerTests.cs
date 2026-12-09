@@ -1,32 +1,32 @@
 using DiscoTrack.Jobs;
-using DiscoTrack.Schedules;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
-namespace DiscoTrack.Tests.Schedules;
+namespace DiscoTrack.Tests.Jobs;
 
-public class SchedulerTests
+public class JobSchedulerTests
 {
 	private static readonly DateTimeOffset Now = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
 
-	private readonly Mock<IScheduleRuns> _runs = new();
 	private readonly Mock<IJobQueue> _jobQueue = new();
 	private readonly Mock<TimeProvider> _time = new();
 	private readonly Dictionary<JobType, DateTimeOffset> _lastRuns = [];
 	private readonly List<Job> _enqueued = [];
-	private readonly ScheduleSettings _settings = new()
+	private readonly JobScheduleSettings _settings = new()
 	{
-		ListenHistoryEvery = TimeSpan.FromHours(1),
-		PlaylistsEvery = TimeSpan.FromHours(6),
-		ArtistDiscographyCheckEvery = TimeSpan.FromHours(2),
-		JobHistoryTrimEvery = TimeSpan.Zero,
+		Every = new()
+		{
+			[JobType.SyncListenHistory] = TimeSpan.FromHours(1),
+			[JobType.SyncPlaylists] = TimeSpan.FromHours(6),
+			[JobType.SyncDueArtistsWithDiscography] = TimeSpan.FromHours(2),
+		},
 	};
 
-	public SchedulerTests()
+	public JobSchedulerTests()
 	{
 		_time.Setup(time => time.GetUtcNow()).Returns(Now);
-		_runs.Setup(runs => runs.GetLastRuns(It.IsAny<CancellationToken>())).ReturnsAsync(() => _lastRuns.ToDictionary());
-		_runs.Setup(runs => runs.SaveLastRun(It.IsAny<JobType>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+		_jobQueue.Setup(queue => queue.GetLastScheduledRuns(It.IsAny<CancellationToken>())).ReturnsAsync(() => _lastRuns.ToDictionary());
+		_jobQueue.Setup(queue => queue.SaveLastScheduledRun(It.IsAny<JobType>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
 			.Callback((JobType jobType, DateTimeOffset ranAt, CancellationToken _) => _lastRuns[jobType] = ranAt)
 			.Returns(Task.CompletedTask);
 		_jobQueue.Setup(queue => queue.Enqueue(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
@@ -34,9 +34,9 @@ public class SchedulerTests
 			.Returns(Task.CompletedTask);
 	}
 
-	private Scheduler Scheduler()
+	private JobScheduler JobScheduler()
 	{
-		return new Scheduler(_settings, _runs.Object, _jobQueue.Object, _time.Object, NullLogger<Scheduler>.Instance);
+		return new JobScheduler(_settings, _jobQueue.Object, _time.Object, NullLogger<JobScheduler>.Instance);
 	}
 
 	[Fact]
@@ -44,45 +44,45 @@ public class SchedulerTests
 	{
 		_lastRuns[JobType.SyncPlaylists] = Now.AddHours(-2);
 
-		var schedules = await Scheduler().GetSchedules(CancellationToken.None);
+		var schedules = await JobScheduler().GetSchedules(CancellationToken.None);
 
 		Assert.Equal(
 			[
-				new Schedule(JobType.SyncListenHistory, TimeSpan.FromHours(1), null),
-				new Schedule(JobType.SyncPlaylists, TimeSpan.FromHours(6), Now.AddHours(-2)),
-				new Schedule(JobType.SyncDueArtistsWithDiscography, TimeSpan.FromHours(2), null),
+				new JobSchedule(JobType.SyncDueArtistsWithDiscography, TimeSpan.FromHours(2), null),
+				new JobSchedule(JobType.SyncListenHistory, TimeSpan.FromHours(1), null),
+				new JobSchedule(JobType.SyncPlaylists, TimeSpan.FromHours(6), Now.AddHours(-2)),
 			],
 			schedules);
 		Assert.Null(schedules[0].NextDueAt);
-		Assert.Equal(Now.AddHours(4), schedules[1].NextDueAt);
+		Assert.Equal(Now.AddHours(4), schedules[2].NextDueAt);
 	}
 
 	[Fact]
 	public async Task GetSchedules_lists_the_job_history_trim_when_it_is_on()
 	{
-		_settings.JobHistoryTrimEvery = TimeSpan.FromDays(1);
+		_settings.Every[JobType.TrimJobHistory] = TimeSpan.FromDays(1);
 
-		var schedules = await Scheduler().GetSchedules(CancellationToken.None);
+		var schedules = await JobScheduler().GetSchedules(CancellationToken.None);
 
-		Assert.Equal(new Schedule(JobType.TrimJobHistory, TimeSpan.FromDays(1), null), schedules[^1]);
+		Assert.Equal(new JobSchedule(JobType.TrimJobHistory, TimeSpan.FromDays(1), null), schedules[^1]);
 	}
 
 	[Fact]
 	public async Task GetSchedules_leaves_out_a_schedule_set_to_zero()
 	{
-		_settings.PlaylistsEvery = TimeSpan.Zero;
+		_settings.Every[JobType.SyncPlaylists] = TimeSpan.Zero;
 
-		var schedules = await Scheduler().GetSchedules(CancellationToken.None);
+		var schedules = await JobScheduler().GetSchedules(CancellationToken.None);
 
-		Assert.Equal([JobType.SyncListenHistory, JobType.SyncDueArtistsWithDiscography], schedules.Select(schedule => schedule.JobType));
+		Assert.Equal([JobType.SyncDueArtistsWithDiscography, JobType.SyncListenHistory], schedules.Select(schedule => schedule.JobType));
 	}
 
 	[Fact]
 	public async Task EnqueueDue_queues_every_schedule_that_has_never_run_as_scheduled_work_and_records_when()
 	{
-		var nextDueAt = await Scheduler().EnqueueDue(CancellationToken.None);
+		var nextDueAt = await JobScheduler().EnqueueDue(CancellationToken.None);
 
-		Assert.Equal([JobType.SyncListenHistory, JobType.SyncPlaylists, JobType.SyncDueArtistsWithDiscography], _enqueued.Select(job => job.Type));
+		Assert.Equal([JobType.SyncDueArtistsWithDiscography, JobType.SyncListenHistory, JobType.SyncPlaylists], _enqueued.Select(job => job.Type));
 		Assert.All(_enqueued, job => Assert.Equal(JobPriority.Scheduled, job.Priority));
 		Assert.All(_lastRuns.Values, ranAt => Assert.Equal(Now, ranAt));
 		Assert.Equal(3, _lastRuns.Count);
@@ -96,7 +96,7 @@ public class SchedulerTests
 		_lastRuns[JobType.SyncPlaylists] = Now.AddHours(-5).AddMinutes(-30);
 		_lastRuns[JobType.SyncDueArtistsWithDiscography] = Now.AddMinutes(-119);
 
-		var nextDueAt = await Scheduler().EnqueueDue(CancellationToken.None);
+		var nextDueAt = await JobScheduler().EnqueueDue(CancellationToken.None);
 
 		Assert.Equal(JobType.SyncListenHistory, Assert.Single(_enqueued).Type);
 		Assert.Equal(Now, _lastRuns[JobType.SyncListenHistory]);
@@ -111,21 +111,19 @@ public class SchedulerTests
 		_lastRuns[JobType.SyncPlaylists] = Now.AddMinutes(-10);
 		_lastRuns[JobType.SyncDueArtistsWithDiscography] = Now.AddMinutes(-10);
 
-		var nextDueAt = await Scheduler().EnqueueDue(CancellationToken.None);
+		var nextDueAt = await JobScheduler().EnqueueDue(CancellationToken.None);
 
 		Assert.Empty(_enqueued);
 		Assert.Equal(Now.AddMinutes(50), nextDueAt);
-		_runs.Verify(runs => runs.SaveLastRun(It.IsAny<JobType>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never);
+		_jobQueue.Verify(queue => queue.SaveLastScheduledRun(It.IsAny<JobType>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never);
 	}
 
 	[Fact]
 	public async Task EnqueueDue_does_not_queue_a_schedule_that_is_off_and_returns_null_when_all_are_off()
 	{
-		_settings.ListenHistoryEvery = TimeSpan.Zero;
-		_settings.PlaylistsEvery = TimeSpan.Zero;
-		_settings.ArtistDiscographyCheckEvery = TimeSpan.Zero;
+		_settings.Every.Clear();
 
-		var nextDueAt = await Scheduler().EnqueueDue(CancellationToken.None);
+		var nextDueAt = await JobScheduler().EnqueueDue(CancellationToken.None);
 
 		Assert.Null(nextDueAt);
 		Assert.Empty(_enqueued);
@@ -136,7 +134,7 @@ public class SchedulerTests
 	{
 		_jobQueue.Setup(queue => queue.Enqueue(It.IsAny<Job>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("database is locked"));
 
-		await Assert.ThrowsAsync<InvalidOperationException>(() => Scheduler().EnqueueDue(CancellationToken.None));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => JobScheduler().EnqueueDue(CancellationToken.None));
 
 		Assert.Empty(_lastRuns);
 	}

@@ -10,7 +10,6 @@ using DiscoTrack.Playlists.AddPlaylist;
 using DiscoTrack.Playlists.ImportPlaylist;
 using DiscoTrack.Playlists.SyncPlaylists;
 using DiscoTrack.Providers.ResolveProviderTracks;
-using DiscoTrack.Schedules;
 using DiscoTrack.ListenHistory.SyncListenHistory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -31,9 +30,9 @@ public static class DependencyInjection
 	{
 		services.TryAddSingleton(TimeProvider.System);
 		services.TryAddSingleton<ILanePauses, LanePauses>();
-		services.TryAddSingleton(new ScheduleSettings());
+		services.TryAddSingleton(new JobScheduleSettings());
 		services.TryAddSingleton(new JobSettings());
-		services.AddScoped<IScheduler, Scheduler>();
+		services.AddScoped<IJobScheduler, JobScheduler>();
 		services.AddScoped<SyncLibrary>();
 		services.AddScoped<ISyncLibraryHandler, SyncLibraryJobHandler>();
 		services.AddScoped<IDiscographyAlbumResolver, DiscographyAlbumResolver>();

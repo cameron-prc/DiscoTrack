@@ -1,6 +1,6 @@
 using System.Threading.Channels;
-using DiscoTrack.Infrastructure.Schedules;
-using DiscoTrack.Schedules;
+using DiscoTrack.Infrastructure.Jobs;
+using DiscoTrack.Jobs;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -9,20 +9,20 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 
-namespace DiscoTrack.Infrastructure.Tests.Schedules;
+namespace DiscoTrack.Infrastructure.Tests.Jobs;
 
-public sealed class SchedulerBackgroundServiceTests : IDisposable
+public sealed class JobSchedulerBackgroundServiceTests : IDisposable
 {
 	private static readonly DateTimeOffset Now = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
 
 	private readonly FakeTimeProvider _time = new(Now);
-	private readonly Mock<IScheduler> _scheduler = new();
+	private readonly Mock<IJobScheduler> _scheduler = new();
 	private readonly Channel<DateTimeOffset> _calls = Channel.CreateUnbounded<DateTimeOffset>();
 	private readonly ServiceProvider _provider;
 	private readonly IHostedService _service;
 	private Func<DateTimeOffset?> _nextDueAt;
 
-	public SchedulerBackgroundServiceTests()
+	public JobSchedulerBackgroundServiceTests()
 	{
 		_nextDueAt = () => _time.GetUtcNow().AddHours(1);
 		_scheduler.Setup(scheduler => scheduler.EnqueueDue(It.IsAny<CancellationToken>()))
@@ -36,7 +36,7 @@ public sealed class SchedulerBackgroundServiceTests : IDisposable
 			.AddSingleton<TimeProvider>(_time)
 			.AddSingleton(_scheduler.Object)
 			.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
-			.AddSingleton<IHostedService, SchedulerBackgroundService>()
+			.AddSingleton<IHostedService, JobSchedulerBackgroundService>()
 			.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
 		_service = _provider.GetRequiredService<IHostedService>();
 	}
@@ -52,22 +52,24 @@ public sealed class SchedulerBackgroundServiceTests : IDisposable
 		var configuration = new ConfigurationBuilder()
 			.AddInMemoryCollection(new Dictionary<string, string?>
 			{
-				[$"{ScheduleSettings.Section}:PlaylistsEvery"] = "12:00:00",
-				[$"{ScheduleSettings.Section}:ArtistDiscographyMaxAge"] = "14.00:00:00",
+				[$"{JobScheduleSettings.Section}:Every:SyncPlaylists"] = "12:00:00",
+				[$"{JobScheduleSettings.Section}:Every:SyncLibrary"] = "1.00:00:00",
+				[$"{JobScheduleSettings.Section}:ArtistDiscographyMaxAge"] = "14.00:00:00",
 			})
 			.Build();
 
 		using var provider = new ServiceCollection()
-			.AddSingleton(new ScheduleSettings())
+			.AddSingleton(new JobScheduleSettings())
 			.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
-			.AddSchedules(configuration)
+			.AddJobSchedules(configuration)
 			.BuildServiceProvider();
 
-		var settings = provider.GetRequiredService<ScheduleSettings>();
-		Assert.Equal(TimeSpan.FromHours(12), settings.PlaylistsEvery);
+		var settings = provider.GetRequiredService<JobScheduleSettings>();
+		Assert.Equal(TimeSpan.FromHours(12), settings.Every[JobType.SyncPlaylists]);
+		Assert.Equal(TimeSpan.FromDays(1), settings.Every[JobType.SyncLibrary]);
 		Assert.Equal(TimeSpan.FromDays(14), settings.ArtistDiscographyMaxAge);
-		Assert.Equal(TimeSpan.FromHours(1), settings.ListenHistoryEvery);
-		Assert.Contains(provider.GetServices<IHostedService>(), service => service is SchedulerBackgroundService);
+		Assert.Equal(TimeSpan.FromHours(1), settings.Every[JobType.SyncListenHistory]);
+		Assert.Contains(provider.GetServices<IHostedService>(), service => service is JobSchedulerBackgroundService);
 	}
 
 	[Fact]
@@ -91,7 +93,7 @@ public sealed class SchedulerBackgroundServiceTests : IDisposable
 		await AdvanceUntilCalled(TimeSpan.FromMinutes(1));
 		await _service.StopAsync(CancellationToken.None);
 
-		var executeTask = Assert.IsType<SchedulerBackgroundService>(_service).ExecuteTask;
+		var executeTask = Assert.IsType<JobSchedulerBackgroundService>(_service).ExecuteTask;
 		Assert.NotNull(executeTask);
 		Assert.False(executeTask.IsFaulted);
 	}
@@ -104,7 +106,7 @@ public sealed class SchedulerBackgroundServiceTests : IDisposable
 		await _service.StartAsync(CancellationToken.None);
 		await Next();
 
-		var executeTask = Assert.IsType<SchedulerBackgroundService>(_service).ExecuteTask;
+		var executeTask = Assert.IsType<JobSchedulerBackgroundService>(_service).ExecuteTask;
 		Assert.NotNull(executeTask);
 		await executeTask.WaitAsync(TimeSpan.FromSeconds(5));
 	}

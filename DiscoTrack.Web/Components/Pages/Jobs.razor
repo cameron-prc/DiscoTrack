@@ -1,7 +1,7 @@
 @page "/jobs"
 
 @inject IJobQueue jobQueue;
-@inject IScheduler scheduler;
+@inject IJobScheduler scheduler;
 
 <PageTitle>Jobs</PageTitle>
 
@@ -194,7 +194,7 @@ else
 	private const int ShownFailed = 100;
 	private const int ShownCompleted = 20;
 
-	private IReadOnlyList<Schedule> _schedules = [];
+	private IReadOnlyList<JobSchedule> _schedules = [];
 	private IReadOnlyList<Job> _running = [];
 	private IReadOnlyList<PendingJobs> _pending = [];
 	private IReadOnlyList<Job> _failed = [];

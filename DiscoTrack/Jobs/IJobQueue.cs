@@ -43,4 +43,10 @@ public interface IJobQueue
 
 	/// <summary>The completed jobs that work on everything rather than one thing, newest first.</summary>
 	Task<IReadOnlyList<Job>> GetRecentlyCompleted(int limit, CancellationToken ct);
+
+	/// <summary>When each scheduled job type was last queued. Kept so a restart does not queue everything again or wait a full interval.</summary>
+	Task<IReadOnlyDictionary<JobType, DateTimeOffset>> GetLastScheduledRuns(CancellationToken ct);
+
+	/// <summary>Stores when the scheduled job type was last queued, in place of the time already held for it.</summary>
+	Task SaveLastScheduledRun(JobType jobType, DateTimeOffset ranAt, CancellationToken ct);
 }

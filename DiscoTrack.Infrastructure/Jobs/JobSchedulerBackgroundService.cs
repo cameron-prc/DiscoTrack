@@ -1,14 +1,14 @@
-using DiscoTrack.Schedules;
+using DiscoTrack.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace DiscoTrack.Infrastructure.Schedules;
+namespace DiscoTrack.Infrastructure.Jobs;
 
-public sealed class SchedulerBackgroundService(
+public sealed class JobSchedulerBackgroundService(
 	IServiceScopeFactory scopeFactory,
 	TimeProvider timeProvider,
-	ILogger<SchedulerBackgroundService> logger) : BackgroundService
+	ILogger<JobSchedulerBackgroundService> logger) : BackgroundService
 {
 	// How long to hold off after the schedules could not be read or a job could not be queued
 	private static readonly TimeSpan FailureWait = TimeSpan.FromMinutes(1);
@@ -47,7 +47,7 @@ public sealed class SchedulerBackgroundService(
 		{
 			await using var scope = scopeFactory.CreateAsyncScope();
 
-			return await scope.ServiceProvider.GetRequiredService<IScheduler>().EnqueueDue(stoppingToken);
+			return await scope.ServiceProvider.GetRequiredService<IJobScheduler>().EnqueueDue(stoppingToken);
 		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
 		{

@@ -15,6 +15,7 @@ namespace DiscoTrack.Infrastructure.Tests.Jobs;
 public sealed class SqliteJobQueueTests : IDisposable
 {
 	private static readonly IReadOnlyCollection<JobLane> NoPauses = [];
+	private static readonly DateTimeOffset Morning = new(2026, 12, 4, 9, 0, 0, 123, TimeSpan.Zero);
 
 	private readonly TestDatabase _db = new();
 	private readonly SqliteJobQueue _queue;
@@ -464,5 +465,34 @@ public sealed class SqliteJobQueueTests : IDisposable
 		cts.Cancel();
 
 		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+	}
+
+	[Fact]
+	public async Task A_fresh_queue_holds_no_scheduled_runs()
+	{
+		Assert.Empty(await _queue.GetLastScheduledRuns(CancellationToken.None));
+	}
+
+	[Fact]
+	public async Task SaveLastScheduledRun_round_trips_the_time_for_each_job_type()
+	{
+		await _queue.SaveLastScheduledRun(JobType.SyncListenHistory, Morning, CancellationToken.None);
+		await _queue.SaveLastScheduledRun(JobType.SyncPlaylists, Morning.AddHours(1), CancellationToken.None);
+
+		var lastRuns = await _queue.GetLastScheduledRuns(CancellationToken.None);
+
+		Assert.Equal(2, lastRuns.Count);
+		Assert.Equal(Morning, lastRuns[JobType.SyncListenHistory]);
+		Assert.Equal(Morning.AddHours(1), lastRuns[JobType.SyncPlaylists]);
+	}
+
+	[Fact]
+	public async Task SaveLastScheduledRun_replaces_the_time_already_stored_for_the_job_type()
+	{
+		await _queue.SaveLastScheduledRun(JobType.SyncListenHistory, Morning, CancellationToken.None);
+
+		await _queue.SaveLastScheduledRun(JobType.SyncListenHistory, Morning.AddHours(1), CancellationToken.None);
+
+		Assert.Equal(Morning.AddHours(1), Assert.Single(await _queue.GetLastScheduledRuns(CancellationToken.None)).Value);
 	}
 }

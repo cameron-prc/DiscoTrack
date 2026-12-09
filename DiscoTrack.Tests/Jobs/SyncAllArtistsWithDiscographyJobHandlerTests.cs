@@ -4,7 +4,6 @@ using DiscoTrack.Discography;
 using DiscoTrack.ExternalIds;
 using DiscoTrack.Jobs;
 using DiscoTrack.Jobs.JobHandlers;
-using DiscoTrack.Schedules;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -18,7 +17,7 @@ public class SyncAllArtistsWithDiscographyJobHandlerTests
 	private readonly Mock<IJobQueue> _jobQueue = new();
 	private readonly Mock<IDiscographySource> _discographySource = new();
 	private readonly Mock<TimeProvider> _time = new();
-	private readonly ScheduleSettings _settings = new() { ArtistDiscographyMaxAge = TimeSpan.FromDays(7) };
+	private readonly JobScheduleSettings _settings = new() { ArtistDiscographyMaxAge = TimeSpan.FromDays(7) };
 	private readonly List<Job> _enqueued = [];
 	private readonly Artist _tool = new() { Name = "Tool", Tracked = true };
 	private readonly Artist _puscifer = new() { Name = "Puscifer", Tracked = true };
