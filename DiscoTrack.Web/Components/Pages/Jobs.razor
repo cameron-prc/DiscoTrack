@@ -67,7 +67,7 @@ else
 				<tr>
 					<td><JobTarget Job="job" /></td>
 					<td>@job.Priority</td>
-					<td>@job.Attempts of @JobRetryPolicy.MaxAttempts</td>
+					<td>@job.Attempt of @JobRetryPolicy.MaxAttempts</td>
 					<td>@(job.StartedAt is { } startedAt ? Local(startedAt) : "")</td>
 					<td><a href="/jobs/@job.Id">details</a></td>
 				</tr>
@@ -93,7 +93,7 @@ else
 				<tr>
 					<th>Job</th>
 					<th>Priority</th>
-					<th>Attempts</th>
+					<th>Attempt</th>
 					<th>Queued</th>
 					<th>Status</th>
 					<th></th>
@@ -105,9 +105,9 @@ else
 					<tr>
 						<td><JobTarget Job="job" /></td>
 						<td>@job.Priority</td>
-						<td>@job.Attempts of @JobRetryPolicy.MaxAttempts</td>
+						<td>@job.Attempt of @JobRetryPolicy.MaxAttempts</td>
 						<td>@Local(job.CreatedAt)</td>
-						<td>@(job.NotBefore is { } notBefore ? $"Waiting to run again at {Local(notBefore)}: {job.LastError}" : "Waiting")</td>
+						<td>@(job.NotBefore is { } notBefore ? $"Waiting to run again at {Local(notBefore)}" : "Waiting")</td>
 						<td><a href="/jobs/@job.Id">details</a></td>
 					</tr>
 				}
@@ -133,7 +133,7 @@ else
 		<thead>
 			<tr>
 				<th>Job</th>
-				<th>Attempts</th>
+				<th>Attempt</th>
 				<th>Failed</th>
 				<th>Last error</th>
 				<th></th>
@@ -145,9 +145,9 @@ else
 			{
 				<tr>
 					<td><JobTarget Job="job" /></td>
-					<td>@job.Attempts of @JobRetryPolicy.MaxAttempts</td>
+					<td>@job.Attempt of @JobRetryPolicy.MaxAttempts</td>
 					<td>@(job.FinishedAt is { } finishedAt ? Local(finishedAt) : "")</td>
-					<td>@job.LastError</td>
+					<td>@string.Join("; ", job.Errors)</td>
 					<td><a href="/jobs/@job.Id">details</a></td>
 					<td><button @onclick="() => Retry(job)">Retry</button></td>
 				</tr>
@@ -169,7 +169,7 @@ else
 			<tr>
 				<th>Job</th>
 				<th>Priority</th>
-				<th>Attempts</th>
+				<th>Attempt</th>
 				<th>Completed</th>
 				<th></th>
 			</tr>
@@ -180,7 +180,7 @@ else
 				<tr>
 					<td>@job.Type</td>
 					<td>@job.Priority</td>
-					<td>@job.Attempts</td>
+					<td>@job.Attempt</td>
 					<td>@(job.FinishedAt is { } finishedAt ? Local(finishedAt) : "")</td>
 					<td><a href="/jobs/@job.Id">details</a></td>
 				</tr>

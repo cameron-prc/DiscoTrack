@@ -102,7 +102,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		var stored = await WaitFor(job, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
 
-		Assert.Equal(1, stored.Attempts);
+		Assert.Equal(1, stored.Attempt);
 	}
 
 	[Fact]
@@ -117,15 +117,20 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	}
 
 	[Fact]
-	public async Task Runs_a_job_that_was_left_running_when_the_service_last_stopped()
+	public async Task Fails_a_job_left_running_when_the_app_last_stopped_and_tries_it_again_after_its_wait()
 	{
 		var job = new Job(JobType.SyncLibrary);
 		await _queue.Enqueue(job, CancellationToken.None);
 		await _queue.TakeNext([], Now.UtcDateTime, CancellationToken.None);
 
 		await _service.StartAsync(CancellationToken.None);
-		await WaitFor(job, JobStatus.Completed);
+		var stopped = await WaitFor(job, JobStatus.Failed);
+		_time.Advance(JobRetryPolicy.DelayAfter(1));
+		await _queue.Enqueue(new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk), CancellationToken.None);
+		await WaitForRun(job, 2, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
+
+		Assert.Equal([Job.StoppedError], stopped.Errors);
 	}
 
 	[Fact]
@@ -159,7 +164,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		await WaitFor(next, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
 
-		Assert.Equal("boom", failed.LastError);
+		Assert.Equal(["boom"], failed.Errors);
 	}
 
 	[Fact]
@@ -171,16 +176,16 @@ public sealed class JobBackgroundServiceTests : IDisposable
 
 		await _queue.Enqueue(job, CancellationToken.None);
 		await Next(_executed.Reader);
-		var waiting = await WaitFor(job, JobStatus.Pending);
+		var failed = await WaitFor(job, JobStatus.Failed);
 		_handlerThrows = null;
 		_time.Advance(JobRetryPolicy.DelayAfter(1));
 		await _queue.Enqueue(new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk), CancellationToken.None);
-		var completed = await WaitFor(job, JobStatus.Completed);
+		var completed = await WaitForRun(job, 2, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
 
-		Assert.Equal((1, "not connected"), (waiting.Attempts, waiting.LastError));
-		Assert.Equal(Now.UtcDateTime + JobRetryPolicy.DelayAfter(1), waiting.NotBefore);
-		Assert.Equal(2, completed.Attempts);
+		Assert.Equal(["not connected"], failed.Errors);
+		Assert.NotEqual(job.Id, completed.Id);
+		Assert.Equal(Now.UtcDateTime + JobRetryPolicy.DelayAfter(1), completed.NotBefore);
 	}
 
 	[Fact]
@@ -244,7 +249,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	}
 
 	[Fact]
-	public async Task Stopping_the_service_puts_the_job_in_progress_back_to_start_again()
+	public async Task Stopping_the_service_fails_the_job_in_progress_and_queues_another_try()
 	{
 		var job = new Job(JobType.SyncLibrary);
 		_handlerBlocksUntilCancelled = true;
@@ -254,8 +259,9 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		await Next(_executed.Reader);
 		await _service.StopAsync(CancellationToken.None);
 
-		var stored = await Stored(job);
-		Assert.Equal((JobStatus.Pending, 0), (stored.Status, stored.Attempts));
+		var runs = await _queue.GetRuns(job.Id, CancellationToken.None);
+		Assert.Equal([(1, JobStatus.Failed), (2, JobStatus.Pending)], runs.Select(run => (run.Attempt, run.Status)));
+		Assert.Equal([Job.StoppedError], runs[0].Errors);
 	}
 
 	[Fact]
@@ -351,6 +357,23 @@ public sealed class JobBackgroundServiceTests : IDisposable
 			if (stored.Status == status)
 			{
 				return stored;
+			}
+
+			await Task.Delay(TimeSpan.FromMilliseconds(10), timeout.Token);
+		}
+	}
+
+	private async Task<Job> WaitForRun(Job job, int attempt, JobStatus status)
+	{
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+		while (true)
+		{
+			var run = (await _queue.GetRuns(job.BaseId, CancellationToken.None)).SingleOrDefault(run => run.Attempt == attempt && run.Status == status);
+
+			if (run is not null)
+			{
+				return run;
 			}
 
 			await Task.Delay(TimeSpan.FromMilliseconds(10), timeout.Token);

@@ -9,10 +9,12 @@ public class JobTests
 {
 	private static readonly DateTime Now = new(2026, 12, 4, 9, 0, 0, DateTimeKind.Utc);
 
-	// A job as the queue hands it out: running, with the attempt counted
-	private static Job Running(int attempts = 1, string? lastError = null)
+	// A job as the queue hands it out
+	private static Job Running(int attempt = 1)
 	{
-		return new Job(Guid.CreateVersion7(), JobType.SyncLibrary, JobLane.Local, JobPriority.Requested, JobStatus.Running, null, attempts, null, lastError, Now, Now, Now, null);
+		var id = Guid.CreateVersion7();
+
+		return new Job(id, attempt == 1 ? id : Guid.CreateVersion7(), JobType.SyncLibrary, JobLane.Local, JobPriority.Bulk, JobStatus.Running, null, attempt, null, [], Now, Now, Now, null);
 	}
 
 	[Fact]
@@ -47,14 +49,14 @@ public class JobTests
 	}
 
 	[Fact]
-	public void A_new_job_is_requested_work_that_has_not_been_attempted()
+	public void A_new_job_is_requested_work_on_its_first_attempt()
 	{
 		var job = new Job(JobType.SyncLibrary);
 
 		Assert.Equal(JobPriority.Requested, job.Priority);
-		Assert.Equal(0, job.Attempts);
+		Assert.Equal((job.Id, 1), (job.BaseId, job.Attempt));
 		Assert.Null(job.NotBefore);
-		Assert.Null(job.LastError);
+		Assert.Empty(job.Errors);
 		Assert.Null(job.TargetId);
 	}
 
@@ -88,109 +90,127 @@ public class JobTests
 	}
 
 	[Fact]
-	public void A_failure_that_may_pass_puts_the_job_back_until_its_wait_is_over_with_the_reason_it_failed()
+	public void A_failure_that_may_pass_ends_the_job_and_gives_the_next_try_at_the_same_work()
 	{
 		var job = Running();
 
-		var outcome = job.Fail(["not connected"], mayPass: true, Now);
+		var retry = job.Fail(["not connected"], mayPass: true, Now);
 
-		Assert.Equal(JobAttemptOutcome.WillRetry, outcome);
-		Assert.Equal(JobStatus.Pending, job.Status);
-		Assert.Equal(Now + JobRetryPolicy.DelayAfter(1), job.NotBefore);
-		Assert.Equal("not connected", job.LastError);
-		Assert.Equal(1, job.Attempts);
-		Assert.Null(job.FinishedAt);
+		Assert.Equal(JobStatus.Failed, job.Status);
+		Assert.Equal(["not connected"], job.Errors);
+		Assert.NotNull(job.FinishedAt);
+		Assert.NotNull(retry);
+		Assert.NotEqual(job.Id, retry.Id);
+		Assert.Equal((job.BaseId, 2, JobStatus.Pending), (retry.BaseId, retry.Attempt, retry.Status));
+		Assert.Equal((job.Type, job.Lane, job.Priority), (retry.Type, retry.Lane, retry.Priority));
+		Assert.Equal(Now + JobRetryPolicy.DelayAfter(1), retry.NotBefore);
+		Assert.Empty(retry.Errors);
+		Assert.Null(retry.StartedAt);
+	}
+
+	[Fact]
+	public void The_next_try_works_on_the_same_thing_and_keeps_the_base_id_of_the_first()
+	{
+		var artistId = ArtistId.New();
+		var baseId = Guid.CreateVersion7();
+		var job = new Job(Guid.CreateVersion7(), baseId, JobType.SyncArtistWithDiscography, JobLane.MusicBrainz, JobPriority.Bulk, JobStatus.Running, artistId.Value, 3, Now, [], Now, Now, Now, null);
+
+		var retry = job.Fail(["not connected"], mayPass: true, Now);
+
+		Assert.NotNull(retry);
+		Assert.Equal((baseId, 4, (ArtistId?)artistId), (retry.BaseId, retry.Attempt, retry.ArtistId));
 	}
 
 	[Fact]
 	public void The_wait_grows_with_each_failed_attempt()
 	{
-		var first = Running(attempts: 1);
-		var second = Running(attempts: 2);
+		var first = Running(attempt: 1).Fail(["not connected"], mayPass: true, Now);
+		var second = Running(attempt: 2).Fail(["not connected"], mayPass: true, Now);
 
-		first.Fail(["not connected"], mayPass: true, Now);
-		second.Fail(["not connected"], mayPass: true, Now);
-
-		Assert.True(second.NotBefore > first.NotBefore);
+		Assert.True(second!.NotBefore > first!.NotBefore);
 	}
 
 	[Fact]
-	public void A_failure_that_may_pass_fails_the_job_once_its_attempts_have_run_out()
+	public void A_failure_that_may_pass_is_not_tried_again_once_the_attempts_have_run_out()
 	{
-		var job = Running(attempts: JobRetryPolicy.MaxAttempts);
+		var job = Running(attempt: JobRetryPolicy.MaxAttempts);
 
-		var outcome = job.Fail(["not connected"], mayPass: true, Now);
+		var retry = job.Fail(["not connected"], mayPass: true, Now);
 
-		Assert.Equal(JobAttemptOutcome.Failed, outcome);
+		Assert.Null(retry);
 		Assert.Equal(JobStatus.Failed, job.Status);
-		Assert.Null(job.NotBefore);
-		Assert.NotNull(job.FinishedAt);
 	}
 
 	[Fact]
-	public void A_failure_that_will_not_pass_fails_the_job_at_once_with_every_error()
+	public void A_failure_that_will_not_pass_is_not_tried_again_and_keeps_every_error()
 	{
 		var job = Running();
 
-		var outcome = job.Fail(["The artist is not in the catalogue", "An album could not be saved"], mayPass: false, Now);
+		var retry = job.Fail(["The artist is not in the catalogue", "An album could not be saved"], mayPass: false, Now);
 
-		Assert.Equal(JobAttemptOutcome.Failed, outcome);
+		Assert.Null(retry);
 		Assert.Equal(JobStatus.Failed, job.Status);
-		Assert.Equal("The artist is not in the catalogue; An album could not be saved", job.LastError);
-		Assert.Null(job.NotBefore);
+		Assert.Equal(["The artist is not in the catalogue", "An album could not be saved"], job.Errors);
 	}
 
 	[Fact]
-	public void An_interrupted_job_is_pending_again_as_if_it_had_not_started()
+	public void A_job_the_app_stopped_fails_saying_so_and_is_tried_again()
 	{
 		var job = Running();
 
-		job.MarkAsInterrupted();
+		var retry = job.FailAsStopped(Now);
 
-		Assert.Equal(JobStatus.Pending, job.Status);
-		Assert.Equal(0, job.Attempts);
+		Assert.Equal(JobStatus.Failed, job.Status);
+		Assert.Equal([Job.StoppedError], job.Errors);
+		Assert.NotNull(retry);
+		Assert.Equal(2, retry.Attempt);
 	}
 
 	[Fact]
-	public void Completing_clears_the_error_from_an_earlier_attempt()
+	public void Completing_ends_the_job_with_no_errors()
 	{
-		var job = Running(attempts: 2, lastError: "not connected");
+		var job = Running(attempt: 2);
 
 		job.MarkAsCompleted();
 
 		Assert.Equal(JobStatus.Completed, job.Status);
-		Assert.Null(job.LastError);
+		Assert.Empty(job.Errors);
+		Assert.NotNull(job.FinishedAt);
 	}
 
 	[Fact]
 	public void A_stored_job_is_restored_with_the_id_of_what_it_works_on()
 	{
 		var target = Guid.CreateVersion7();
-		var created = new DateTime(2026, 12, 4, 9, 0, 0, DateTimeKind.Utc);
+		var baseId = Guid.CreateVersion7();
 
-		var job = new Job(Guid.CreateVersion7(), JobType.SyncArtistWithDiscography, JobLane.MusicBrainz, JobPriority.Bulk, JobStatus.Pending, target, 2, created.AddMinutes(10), "not connected", created, created.AddMinutes(1), created, null);
+		var job = new Job(Guid.CreateVersion7(), baseId, JobType.SyncArtistWithDiscography, JobLane.MusicBrainz, JobPriority.Bulk, JobStatus.Pending, target, 2, Now.AddMinutes(10), ["not connected"], Now, Now.AddMinutes(1), Now, null);
 
 		Assert.Equal(new ArtistId(target), job.ArtistId);
 		Assert.Null(job.AlbumId);
 		Assert.Null(job.PlaylistId);
-		Assert.Equal((JobLane.MusicBrainz, JobPriority.Bulk, 2, "not connected"), (job.Lane, job.Priority, job.Attempts, job.LastError));
-		Assert.Equal(created.AddMinutes(10), job.NotBefore);
+		Assert.Equal((baseId, JobLane.MusicBrainz, JobPriority.Bulk, 2), (job.BaseId, job.Lane, job.Priority, job.Attempt));
+		Assert.Equal(["not connected"], job.Errors);
+		Assert.Equal(Now.AddMinutes(10), job.NotBefore);
 	}
 
 	[Fact]
-	public void Fresh_gives_the_same_work_as_a_new_requested_job_and_leaves_the_job_as_it_was()
+	public void Fresh_gives_the_same_work_as_a_new_requested_job_on_its_first_attempt_and_leaves_the_job_as_it_was()
 	{
 		var playlist = new Playlist { ExternalId = new YouTubePlaylistId("PLexampleRoadTrip0001"), Name = "Videos" };
-		var failed = new Job(Guid.CreateVersion7(), JobType.SyncPlaylist, JobLane.YouTube, JobPriority.Bulk, JobStatus.Running, playlist.Id.Value, 1, null, null, Now, Now, Now, null);
+		var baseId = Guid.CreateVersion7();
+		var failed = new Job(Guid.CreateVersion7(), baseId, JobType.SyncPlaylist, JobLane.YouTube, JobPriority.Bulk, JobStatus.Running, playlist.Id.Value, 3, Now, [], Now, Now, Now, null);
 		failed.Fail(["YouTube is not connected"], mayPass: false, Now);
 
 		var fresh = failed.Fresh();
 
 		Assert.NotEqual(failed.Id, fresh.Id);
+		Assert.Equal((fresh.Id, 1), (fresh.BaseId, fresh.Attempt));
 		Assert.Equal((JobType.SyncPlaylist, JobLane.YouTube, (PlaylistId?)playlist.Id), (fresh.Type, fresh.Lane, fresh.PlaylistId));
-		Assert.Equal((JobStatus.Pending, JobPriority.Requested, 0), (fresh.Status, fresh.Priority, fresh.Attempts));
-		Assert.Null(fresh.LastError);
+		Assert.Equal((JobStatus.Pending, JobPriority.Requested), (fresh.Status, fresh.Priority));
+		Assert.Empty(fresh.Errors);
 		Assert.Null(fresh.StartedAt);
-		Assert.Equal((JobStatus.Failed, JobPriority.Bulk, 1, "YouTube is not connected"), (failed.Status, failed.Priority, failed.Attempts, failed.LastError));
+		Assert.Equal((baseId, JobStatus.Failed, JobPriority.Bulk, 3), (failed.BaseId, failed.Status, failed.Priority, failed.Attempt));
+		Assert.Equal(["YouTube is not connected"], failed.Errors);
 	}
 }

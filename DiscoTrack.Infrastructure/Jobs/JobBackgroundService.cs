@@ -27,7 +27,7 @@ public sealed class JobBackgroundService(
 	{
 		try
 		{
-			await jobQueue.ReleaseRunning(stoppingToken);
+			await FailJobsLeftRunning(stoppingToken);
 
 			while (!stoppingToken.IsCancellationRequested)
 			{
@@ -44,6 +44,18 @@ public sealed class JobBackgroundService(
 		}
 		catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
 		{
+		}
+	}
+
+	// Nothing can be running at start up, so a job still marked running was cut off when the app last stopped
+	private async Task FailJobsLeftRunning(CancellationToken stoppingToken)
+	{
+		var now = timeProvider.GetUtcNow().UtcDateTime;
+
+		foreach (var job in await jobQueue.GetRunning(stoppingToken))
+		{
+			await jobQueue.Save(job, job.FailAsStopped(now), stoppingToken);
+			logger.LogWarning("{JobType} job {JobId} was running when the app last stopped", job.Type, job.Id);
 		}
 	}
 

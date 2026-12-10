@@ -5,9 +5,18 @@ using DiscoTrack.Playlists;
 
 namespace DiscoTrack.Jobs;
 
+/// <summary>One run of a piece of work. Work that is tried again gets a new job for each try, all sharing a base id.</summary>
 public class Job
 {
+	public const string StoppedError = "The app stopped while the job was running";
+
 	public Guid Id { get; }
+
+	/// <summary>The first job of this work. A job that is tried again keeps the base id of the job before it.</summary>
+	public Guid BaseId { get; }
+
+	/// <summary>Which try at the work this job is, counting from one.</summary>
+	public int Attempt { get; }
 	public JobStatus Status { get; private set; }
 	public JobType Type { get; }
 	public JobLane Lane { get; }
@@ -16,16 +25,15 @@ public class Job
 	public ArtistId? ArtistId { get; }
 	public PlaylistId? PlaylistId { get; }
 
-	/// <summary>How many times the job has been started. The queue counts a start as it hands the job out.</summary>
-	public int Attempts { get; private set; }
+	/// <summary>The job is not started before this time. Set on a job that is another try at work that failed.</summary>
+	public DateTime? NotBefore { get; }
 
-	/// <summary>The job is not started before this time. Set while it waits to be tried again.</summary>
-	public DateTime? NotBefore { get; private set; }
-	public string? LastError { get; private set; }
+	/// <summary>What went wrong, one each. Empty unless the job failed.</summary>
+	public IReadOnlyList<string> Errors { get; private set; } = [];
 
 	public DateTime CreatedAt { get; }
 	public DateTime UpdatedAt { get; private set; }
-	public DateTime? StartedAt { get; private set; }
+	public DateTime? StartedAt { get; }
 	public DateTime? FinishedAt { get; private set; }
 
 	/// <summary>What the job works on, when it works on one thing. Two jobs of a type with the same target are the same work.</summary>
@@ -39,6 +47,8 @@ public class Job
 		var now = DateTime.UtcNow;
 
 		Id = Guid.CreateVersion7();
+		BaseId = Id;
+		Attempt = 1;
 		Type = jobType;
 		Lane = JobLanes.For(jobType);
 		Priority = priority;
@@ -63,27 +73,29 @@ public class Job
 	/// <summary>A job as it was stored.</summary>
 	public Job(
 		Guid id,
+		Guid baseId,
 		JobType type,
 		JobLane lane,
 		JobPriority priority,
 		JobStatus status,
 		Guid? targetId,
-		int attempts,
+		int attempt,
 		DateTime? notBefore,
-		string? lastError,
+		IReadOnlyList<string> errors,
 		DateTime createdAt,
 		DateTime updatedAt,
 		DateTime? startedAt,
 		DateTime? finishedAt)
 	{
 		Id = id;
+		BaseId = baseId;
 		Type = type;
 		Lane = lane;
 		Priority = priority;
 		Status = status;
-		Attempts = attempts;
+		Attempt = attempt;
 		NotBefore = notBefore;
-		LastError = lastError;
+		Errors = errors;
 		CreatedAt = createdAt;
 		UpdatedAt = updatedAt;
 		StartedAt = startedAt;
@@ -108,12 +120,13 @@ public class Job
 		}
 	}
 
-	/// <summary>The same work as a new job, asked for by someone. This job is left as it is.</summary>
+	/// <summary>The same work as a new job on its first attempt, asked for by someone. This job is left as it is.</summary>
 	public Job Fresh()
 	{
+		var id = Guid.CreateVersion7();
 		var now = DateTime.UtcNow;
 
-		return new Job(Guid.CreateVersion7(), Type, Lane, JobPriority.Requested, JobStatus.Pending, TargetId, 0, null, null, now, now, null, null);
+		return new Job(id, id, Type, Lane, JobPriority.Requested, JobStatus.Pending, TargetId, 1, null, [], now, now, null, null);
 	}
 
 	public void MarkAsCompleted()
@@ -121,41 +134,35 @@ public class Job
 		var now = DateTime.UtcNow;
 
 		Status = JobStatus.Completed;
-		LastError = null;
 		FinishedAt = now;
 		UpdatedAt = now;
 	}
 
 	/// <summary>
-	/// Ends the attempt as failed. A failure that may pass puts the job back to start again after a wait,
-	/// until its attempts run out. Returns how the attempt ended.
+	/// Ends the job as failed. A failure that may pass gives the job that tries the work again after a wait,
+	/// until the attempts run out. Null when the work is not tried again.
 	/// </summary>
-	public JobAttemptOutcome Fail(IReadOnlyList<string> errors, bool mayPass, DateTime now)
+	public Job? Fail(IReadOnlyList<string> errors, bool mayPass, DateTime now)
 	{
-		// The job carries what went wrong on its last attempt, so a list of jobs can say why without reading the attempts
-		LastError = string.Join("; ", errors);
-		UpdatedAt = DateTime.UtcNow;
-
-		if (mayPass && Attempts < JobRetryPolicy.MaxAttempts)
-		{
-			Status = JobStatus.Pending;
-			NotBefore = now + JobRetryPolicy.DelayAfter(Attempts);
-
-			return JobAttemptOutcome.WillRetry;
-		}
+		var ended = DateTime.UtcNow;
 
 		Status = JobStatus.Failed;
-		FinishedAt = UpdatedAt;
+		Errors = errors;
+		FinishedAt = ended;
+		UpdatedAt = ended;
 
-		return JobAttemptOutcome.Failed;
+		if (!mayPass || Attempt >= JobRetryPolicy.MaxAttempts)
+		{
+			return null;
+		}
+
+		return new Job(Guid.CreateVersion7(), BaseId, Type, Lane, Priority, JobStatus.Pending, TargetId, Attempt + 1, now + JobRetryPolicy.DelayAfter(Attempt), [], ended, ended, null, null);
 	}
 
-	/// <summary>Puts a job that was stopped part way back as it was before it started. The attempt does not count.</summary>
-	public void MarkAsInterrupted()
+	/// <summary>Ends a job the app stopped part way through. It counts as an attempt, so work that stops the app is not tried for ever.</summary>
+	public Job? FailAsStopped(DateTime now)
 	{
-		Status = JobStatus.Pending;
-		Attempts = Math.Max(0, Attempts - 1);
-		UpdatedAt = DateTime.UtcNow;
+		return Fail([StoppedError], mayPass: true, now);
 	}
 }
 

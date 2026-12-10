@@ -15,13 +15,13 @@ public class JobRunnerTests
 	private readonly Mock<IJobQueue> _jobQueue = new();
 	private readonly Mock<TimeProvider> _time = new();
 	private readonly JobSettings _settings = new() { TimeLimit = TimeSpan.Zero };
-	private readonly List<JobAttempt> _recorded = [];
+	private readonly List<Job?> _retries = [];
 
 	public JobRunnerTests()
 	{
 		_time.Setup(time => time.GetUtcNow()).Returns(Now);
-		_jobQueue.Setup(queue => queue.Save(It.IsAny<Job>(), It.IsAny<JobAttempt>(), It.IsAny<CancellationToken>()))
-			.Callback((Job _, JobAttempt attempt, CancellationToken _) => _recorded.Add(attempt))
+		_jobQueue.Setup(queue => queue.Save(It.IsAny<Job>(), It.IsAny<Job?>(), It.IsAny<CancellationToken>()))
+			.Callback((Job _, Job? retry, CancellationToken _) => _retries.Add(retry))
 			.Returns(Task.CompletedTask);
 	}
 
@@ -35,12 +35,13 @@ public class JobRunnerTests
 		return new JobRunner(handlers, _jobQueue.Object, _settings, _time.Object, NullLogger<JobRunner>.Instance);
 	}
 
-	// A job as the queue hands it out: running, with the attempt counted
-	private static Job Started(JobType type = JobType.SyncLibrary, int attempts = 1)
+	// A job as the queue hands it out
+	private static Job Started(JobType type = JobType.SyncLibrary, int attempt = 1)
 	{
+		var id = Guid.CreateVersion7();
 		var startedAt = Now.UtcDateTime;
 
-		return new Job(Guid.CreateVersion7(), type, JobLanes.For(type), JobPriority.Requested, JobStatus.Running, null, attempts, null, null, startedAt, startedAt, startedAt, null);
+		return new Job(id, id, type, JobLanes.For(type), JobPriority.Requested, JobStatus.Running, null, attempt, null, [], startedAt, startedAt, startedAt, null);
 	}
 
 	private void HandlerThrows(Exception exception)
@@ -63,18 +64,19 @@ public class JobRunnerTests
 	}
 
 	[Fact]
-	public async Task Fails_a_job_whose_type_has_no_handler()
+	public async Task Fails_a_job_whose_type_has_no_handler_without_another_try()
 	{
 		var job = Started(JobType.SyncPlaylists);
 
 		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Failed, job.Status);
-		Assert.Equal($"No handler for SyncPlaylists job {job.Id}", job.LastError);
+		Assert.Equal([$"No handler for SyncPlaylists job {job.Id}"], job.Errors);
+		Assert.Null(Assert.Single(_retries));
 	}
 
 	[Fact]
-	public async Task Completes_the_job_when_the_handler_succeeds()
+	public async Task Completes_the_job_and_stores_it_when_the_handler_succeeds()
 	{
 		var job = Started();
 
@@ -82,79 +84,69 @@ public class JobRunnerTests
 
 		Assert.Equal(JobStatus.Completed, job.Status);
 		Assert.NotNull(job.FinishedAt);
+		Assert.Empty(job.Errors);
+		_jobQueue.Verify(queue => queue.Save(job, null, CancellationToken.None), Times.Once);
 	}
 
 	[Fact]
-	public async Task Fails_the_job_and_swallows_the_exception_when_the_handler_throws()
+	public async Task Fails_the_job_with_the_message_and_swallows_the_exception_when_the_handler_throws()
 	{
 		var job = Started();
-		HandlerThrows(new InvalidOperationException("boom"));
+		HandlerThrows(new InvalidOperationException("database is locked"));
 
 		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Failed, job.Status);
 		Assert.NotNull(job.FinishedAt);
+		Assert.Equal(["database is locked"], job.Errors);
+		Assert.Null(Assert.Single(_retries));
 	}
 
 	[Fact]
-	public async Task Puts_the_job_back_without_counting_the_attempt_when_the_token_is_cancelled_during_the_handler()
+	public async Task Queues_another_try_after_a_wait_when_the_handler_asks_for_one()
 	{
 		var job = Started();
-		using var cts = new CancellationTokenSource();
-		_handler
-			.Setup(h => h.Execute(job, cts.Token))
-			.Callback(cts.Cancel)
-			.ThrowsAsync(new OperationCanceledException(cts.Token));
-
-		await Runner().Run(job, cts.Token);
-
-		Assert.Equal(JobStatus.Pending, job.Status);
-		Assert.Equal(0, job.Attempts);
-		Assert.Null(job.NotBefore);
-	}
-
-	[Fact]
-	public async Task Puts_the_job_back_to_run_later_when_the_handler_asks_for_another_try()
-	{
-		var job = Started();
-		HandlerThrows(new JobRetryException("Library sync failed with 1 errors"));
+		HandlerThrows(new JobRetryException("Library sync failed with 1 errors", ["Albums could not be read from the library: not connected"]));
 
 		await Runner().Run(job, CancellationToken.None);
 
-		Assert.Equal(JobStatus.Pending, job.Status);
-		Assert.Equal(1, job.Attempts);
-		Assert.Equal(Now.UtcDateTime + JobRetryPolicy.DelayAfter(1), job.NotBefore);
-		Assert.Equal("Library sync failed with 1 errors", job.LastError);
+		var retry = Assert.Single(_retries);
+		Assert.NotNull(retry);
+		Assert.Equal(JobStatus.Failed, job.Status);
+		Assert.Equal(["Albums could not be read from the library: not connected"], job.Errors);
+		Assert.Equal((job.BaseId, 2, JobStatus.Pending), (retry.BaseId, retry.Attempt, retry.Status));
+		Assert.Equal(Now.UtcDateTime + JobRetryPolicy.DelayAfter(1), retry.NotBefore);
+		_jobQueue.Verify(queue => queue.Save(job, retry, CancellationToken.None), Times.Once);
 	}
 
 	[Fact]
-	public async Task Fails_the_job_once_the_last_attempt_still_asks_for_another_try()
+	public async Task Does_not_queue_another_try_once_the_last_attempt_still_asks_for_one()
 	{
-		var job = Started(attempts: JobRetryPolicy.MaxAttempts);
+		var job = Started(attempt: JobRetryPolicy.MaxAttempts);
 		HandlerThrows(new JobRetryException("not connected"));
 
 		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Failed, job.Status);
-		Assert.Equal("not connected", job.LastError);
-		Assert.Equal(JobAttemptOutcome.Failed, Assert.Single(_recorded).Outcome);
+		Assert.Equal(["not connected"], job.Errors);
+		Assert.Null(Assert.Single(_retries));
 	}
 
 	[Fact]
-	public async Task Fails_the_job_at_once_with_the_reason_when_the_handler_fails_for_good()
+	public async Task Fails_the_job_at_once_with_every_error_when_the_handler_fails_for_good()
 	{
 		var job = Started();
-		HandlerThrows(new JobFailedException("the album is not in the catalogue"));
+		HandlerThrows(new JobFailedException("Sync failed with 2 errors", ["The artist is not in the catalogue", "An album could not be saved: database is locked"]));
 
 		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Failed, job.Status);
-		Assert.Equal("the album is not in the catalogue", job.LastError);
-		Assert.Null(job.NotBefore);
+		Assert.Equal(["The artist is not in the catalogue", "An album could not be saved: database is locked"], job.Errors);
+		Assert.Null(Assert.Single(_retries));
 	}
 
 	[Fact]
-	public async Task Fails_the_job_when_the_handler_throws_cancellation_without_the_token_being_cancelled()
+	public async Task Fails_the_job_without_another_try_when_the_handler_throws_cancellation_without_the_token_being_cancelled()
 	{
 		var job = Started();
 		HandlerThrows(new OperationCanceledException());
@@ -162,10 +154,11 @@ public class JobRunnerTests
 		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Failed, job.Status);
+		Assert.Null(Assert.Single(_retries));
 	}
 
 	[Fact]
-	public async Task Stores_how_the_job_ended_with_the_attempt_even_when_asked_to_stop()
+	public async Task Fails_a_job_the_app_stopped_part_way_and_queues_another_try_even_though_asked_to_stop()
 	{
 		var job = Started();
 		using var cts = new CancellationTokenSource();
@@ -176,85 +169,16 @@ public class JobRunnerTests
 
 		await Runner().Run(job, cts.Token);
 
-		_jobQueue.Verify(queue => queue.Save(job, It.IsAny<JobAttempt>(), CancellationToken.None), Times.Once);
+		var retry = Assert.Single(_retries);
+		Assert.NotNull(retry);
+		Assert.Equal(JobStatus.Failed, job.Status);
+		Assert.Equal([Job.StoppedError], job.Errors);
+		Assert.Equal(2, retry.Attempt);
+		_jobQueue.Verify(queue => queue.Save(job, retry, CancellationToken.None), Times.Once);
 	}
 
 	[Fact]
-	public async Task Records_a_completed_attempt_with_its_times_and_no_errors()
-	{
-		var job = Started();
-
-		await Runner().Run(job, CancellationToken.None);
-
-		var attempt = Assert.Single(_recorded);
-		Assert.Equal((job.Id, 1, JobAttemptOutcome.Completed), (attempt.JobId, attempt.Number, attempt.Outcome));
-		Assert.Equal((job.StartedAt, job.FinishedAt), (attempt.StartedAt, attempt.FinishedAt));
-		Assert.Empty(attempt.Errors);
-	}
-
-	[Fact]
-	public async Task Records_each_error_of_an_attempt_that_failed_for_good()
-	{
-		var job = Started();
-		HandlerThrows(new JobFailedException("Sync failed with 2 errors", ["The artist is not in the catalogue", "An album could not be saved: database is locked"]));
-
-		await Runner().Run(job, CancellationToken.None);
-
-		var attempt = Assert.Single(_recorded);
-		Assert.Equal((1, JobAttemptOutcome.Failed), (attempt.Number, attempt.Outcome));
-		Assert.Equal(["The artist is not in the catalogue", "An album could not be saved: database is locked"], attempt.Errors);
-		Assert.Equal("The artist is not in the catalogue; An album could not be saved: database is locked", job.LastError);
-	}
-
-	[Fact]
-	public async Task Records_an_attempt_that_will_be_tried_again_under_the_jobs_attempt_number()
-	{
-		var job = Started(attempts: 2);
-		HandlerThrows(new JobRetryException("Library sync failed with 1 errors", ["Albums could not be read from the library: not connected"]));
-
-		await Runner().Run(job, CancellationToken.None);
-
-		var attempt = Assert.Single(_recorded);
-		Assert.Equal((2, JobAttemptOutcome.WillRetry), (attempt.Number, attempt.Outcome));
-		Assert.Equal(["Albums could not be read from the library: not connected"], attempt.Errors);
-	}
-
-	[Fact]
-	public async Task Records_the_message_of_an_unexpected_exception_as_the_attempts_error()
-	{
-		var job = Started();
-		HandlerThrows(new InvalidOperationException("database is locked"));
-
-		await Runner().Run(job, CancellationToken.None);
-
-		var attempt = Assert.Single(_recorded);
-		Assert.Equal(JobAttemptOutcome.Failed, attempt.Outcome);
-		Assert.Equal(["database is locked"], attempt.Errors);
-	}
-
-	[Fact]
-	public async Task Records_an_attempt_stopped_part_way_under_the_number_the_next_attempt_takes()
-	{
-		var job = Started();
-		using var cts = new CancellationTokenSource();
-		_handler
-			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
-			.Returns(() =>
-			{
-				cts.Cancel();
-
-				return Task.FromCanceled(cts.Token);
-			});
-
-		await Runner().Run(job, cts.Token);
-
-		var attempt = Assert.Single(_recorded);
-		Assert.Equal((1, JobAttemptOutcome.Interrupted), (attempt.Number, attempt.Outcome));
-		Assert.Equal(0, job.Attempts);
-	}
-
-	[Fact]
-	public async Task Stops_a_job_that_runs_past_the_time_limit_and_puts_it_back_to_run_later()
+	public async Task Stops_a_job_that_runs_past_the_time_limit_and_queues_another_try()
 	{
 		var job = Started();
 		_settings.TimeLimit = TimeSpan.FromMilliseconds(50);
@@ -264,12 +188,11 @@ public class JobRunnerTests
 
 		await Runner().Run(job, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
 
-		Assert.Equal(JobStatus.Pending, job.Status);
-		Assert.Equal(Now.UtcDateTime + JobRetryPolicy.DelayAfter(1), job.NotBefore);
-		Assert.Equal("The job ran longer than 00:00:00.0500000 and was stopped", job.LastError);
-		var attempt = Assert.Single(_recorded);
-		Assert.Equal(JobAttemptOutcome.WillRetry, attempt.Outcome);
-		Assert.Equal(["The job ran longer than 00:00:00.0500000 and was stopped"], attempt.Errors);
+		var retry = Assert.Single(_retries);
+		Assert.NotNull(retry);
+		Assert.Equal(JobStatus.Failed, job.Status);
+		Assert.Equal(["The job ran longer than 00:00:00.0500000 and was stopped"], job.Errors);
+		Assert.Equal(Now.UtcDateTime + JobRetryPolicy.DelayAfter(1), retry.NotBefore);
 	}
 
 	[Fact]
@@ -300,8 +223,6 @@ public class JobRunnerTests
 
 		await Runner().Run(job, cts.Token);
 
-		Assert.Equal((JobStatus.Pending, 0), (job.Status, job.Attempts));
-		Assert.Null(job.NotBefore);
-		Assert.Equal(JobAttemptOutcome.Interrupted, Assert.Single(_recorded).Outcome);
+		Assert.Equal([Job.StoppedError], job.Errors);
 	}
 }

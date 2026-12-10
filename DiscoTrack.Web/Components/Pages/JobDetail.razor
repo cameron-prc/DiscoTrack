@@ -23,65 +23,54 @@ else
 		<li>status: @Status(_job)</li>
 		<li>priority: @_job.Priority</li>
 		<li>lane: @_job.Lane</li>
-		<li>attempts: @_job.Attempts of @JobRetryPolicy.MaxAttempts</li>
+		<li>attempt: @_job.Attempt of @JobRetryPolicy.MaxAttempts</li>
 		<li>queued: @Local(_job.CreatedAt)</li>
 		<li>last changed: @Local(_job.UpdatedAt)</li>
-		@if (_job.LastError is { } lastError)
-		{
-			<li>last error: @lastError</li>
-		}
 	</ul>
 
 	<button @onclick="Load">Refresh</button>
-	@if (_job.Status == JobStatus.Failed)
+	@if (_runs is [.., { Status: JobStatus.Failed }])
 	{
 		<button @onclick="Retry">Retry</button>
 	}
 
 	<h2>Attempts</h2>
 
-	@if (_attempts.Count == 0)
-	{
-		<p>@(_job.Attempts == 0 ? "The job has not run yet." : "No record was kept of this job's attempts.")</p>
-	}
-	else
-	{
-		<table>
-			<thead>
+	<table>
+		<thead>
+			<tr>
+				<th>Attempt</th>
+				<th>Started</th>
+				<th>Finished</th>
+				<th>Took</th>
+				<th>Status</th>
+				<th>Errors</th>
+			</tr>
+		</thead>
+		<tbody>
+			@foreach (var run in _runs)
+			{
 				<tr>
-					<th>Attempt</th>
-					<th>Started</th>
-					<th>Finished</th>
-					<th>Took</th>
-					<th>Outcome</th>
-					<th>Errors</th>
+					<td><a href="/jobs/@run.Id">@run.Attempt</a></td>
+					<td>@Local(run.StartedAt)</td>
+					<td>@Local(run.FinishedAt)</td>
+					<td>@Took(run)</td>
+					<td>@Status(run)</td>
+					<td>
+						@if (run.Errors.Count > 0)
+						{
+							<ul>
+								@foreach (var error in run.Errors)
+								{
+									<li>@error</li>
+								}
+							</ul>
+						}
+					</td>
 				</tr>
-			</thead>
-			<tbody>
-				@foreach (var attempt in _attempts)
-				{
-					<tr>
-						<td>@attempt.Number</td>
-						<td>@Local(attempt.StartedAt)</td>
-						<td>@Local(attempt.FinishedAt)</td>
-						<td>@((attempt.FinishedAt - attempt.StartedAt).ToString(@"hh\:mm\:ss"))</td>
-						<td>@Outcome(attempt.Outcome)</td>
-						<td>
-							@if (attempt.Errors.Count > 0)
-							{
-								<ul>
-									@foreach (var error in attempt.Errors)
-									{
-										<li>@error</li>
-									}
-								</ul>
-							}
-						</td>
-					</tr>
-				}
-			</tbody>
-		</table>
-	}
+			}
+		</tbody>
+	</table>
 }
 
 @code {
@@ -90,7 +79,7 @@ else
 
 	private bool _loading = true;
 	private Job? _job;
-	private IReadOnlyList<JobAttempt> _attempts = [];
+	private IReadOnlyList<Job> _runs = [];
 
 	protected override async Task OnParametersSetAsync()
 	{
@@ -100,7 +89,7 @@ else
 	private async Task Load()
 	{
 		_job = await JobQueue.Get(Id, CancellationToken.None);
-		_attempts = _job is null ? [] : await JobQueue.GetAttempts(Id, CancellationToken.None);
+		_runs = _job is null ? [] : await JobQueue.GetRuns(_job.BaseId, CancellationToken.None);
 		_loading = false;
 	}
 
@@ -123,18 +112,15 @@ else
 			: job.Status.ToString();
 	}
 
-	private static string Outcome(JobAttemptOutcome outcome)
+	private static string Took(Job job)
 	{
-		return outcome switch
-		{
-			JobAttemptOutcome.WillRetry => "Failed, to be tried again",
-			JobAttemptOutcome.Interrupted => "Stopped part way",
-			_ => outcome.ToString(),
-		};
+		return job is { StartedAt: { } startedAt, FinishedAt: { } finishedAt }
+			? (finishedAt - startedAt).ToString(@"hh\:mm\:ss")
+			: "";
 	}
 
-	private static string Local(DateTime time)
+	private static string Local(DateTime? time)
 	{
-		return time.ToLocalTime().ToString("dd/MM/yyyy HH:mm:ss");
+		return time?.ToLocalTime().ToString("dd/MM/yyyy HH:mm:ss") ?? "";
 	}
 }

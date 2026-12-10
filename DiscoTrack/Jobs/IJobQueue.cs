@@ -9,34 +9,28 @@ public interface IJobQueue
 	Task Enqueue(Job job, CancellationToken ct);
 
 	/// <summary>
-	/// Takes the pending job to run next and starts it, counting the attempt: the highest priority, then the oldest,
-	/// leaving out jobs in a paused lane and jobs still waiting to be tried again. Null when there is none.
+	/// Takes the pending job to run next and marks it running: the highest priority, then the oldest,
+	/// leaving out jobs in a paused lane and jobs whose wait is not over. Null when there is none.
 	/// </summary>
 	Task<Job?> TakeNext(IReadOnlyCollection<JobLane> pausedLanes, DateTime now, CancellationToken ct);
 
-	/// <summary>
-	/// Stores what running the job did to it, with the record of the attempt.
-	/// The attempt takes the place of any attempt of the job already stored under the same number.
-	/// </summary>
-	Task Save(Job job, JobAttempt attempt, CancellationToken ct);
+	/// <summary>Stores how the job ended and, when the work is to be tried again, queues the job that tries it.</summary>
+	Task Save(Job job, Job? retry, CancellationToken ct);
 
-	/// <summary>The soonest time after now that a pending job stops waiting to be tried again.</summary>
+	/// <summary>The soonest time after now that a pending job's wait is over.</summary>
 	Task<DateTime?> NextDue(DateTime now, CancellationToken ct);
 
 	/// <summary>Returns when a job is enqueued, or once the given time has passed.</summary>
 	Task WaitForWork(TimeSpan atMost, CancellationToken ct);
 
-	/// <summary>Puts back every job marked running, without counting the attempt. Called at start up, when nothing can be running.</summary>
-	Task ReleaseRunning(CancellationToken ct);
-
-	/// <summary>Removes the completed and failed jobs that ended before the time, with their attempts. Returns how many jobs went.</summary>
+	/// <summary>Removes the completed and failed jobs that ended before the time. Returns how many jobs went.</summary>
 	Task<int> RemoveEndedBefore(DateTime endedBefore, CancellationToken ct);
 
 	/// <summary>The job with the id, or null when there is none.</summary>
 	Task<Job?> Get(Guid jobId, CancellationToken ct);
 
-	/// <summary>The job's attempts, first to last.</summary>
-	Task<IReadOnlyList<JobAttempt>> GetAttempts(Guid jobId, CancellationToken ct);
+	/// <summary>Every job that is a try at the same work, first to last.</summary>
+	Task<IReadOnlyList<Job>> GetRuns(Guid baseId, CancellationToken ct);
 
 	/// <summary>The jobs running now.</summary>
 	Task<IReadOnlyList<Job>> GetRunning(CancellationToken ct);

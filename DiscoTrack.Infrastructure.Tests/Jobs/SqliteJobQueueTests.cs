@@ -54,13 +54,16 @@ public sealed class SqliteJobQueueTests : IDisposable
 
 	private Task Save(Job job)
 	{
-		return _queue.Save(job, new JobAttempt(job.Id, Math.Max(1, job.Attempts), job.StartedAt!.Value, job.UpdatedAt, JobAttemptOutcome.Completed, []), CancellationToken.None);
+		return _queue.Save(job, null, CancellationToken.None);
 	}
 
-	// Fails the attempt for a reason that may pass, so the job waits until the given time
-	private static void RetryAt(Job job, DateTime notBefore)
+	// Fails the job for a reason that may pass and stores it, so another try waits until the given time
+	private async Task<Job> RetryAt(Job job, DateTime notBefore)
 	{
-		job.Fail(["not connected"], mayPass: true, notBefore - JobRetryPolicy.DelayAfter(job.Attempts));
+		var retry = job.Fail(["not connected"], mayPass: true, notBefore - JobRetryPolicy.DelayAfter(job.Attempt))!;
+		await _queue.Save(job, retry, CancellationToken.None);
+
+		return retry;
 	}
 
 	private async Task<Job> Fail(Job job)
@@ -96,7 +99,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 	}
 
 	[Fact]
-	public async Task TakeNext_returns_the_job_as_enqueued_and_starts_it_counting_the_attempt()
+	public async Task TakeNext_returns_the_job_as_enqueued_and_marks_it_running()
 	{
 		var artistId = ArtistId.New();
 		var job = new Job(JobType.SyncArtistWithDiscography, artistId, JobPriority.Bulk);
@@ -108,7 +111,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 		Assert.Equal(job.Id, taken.Id);
 		Assert.Equal((JobType.SyncArtistWithDiscography, JobLane.MusicBrainz, JobPriority.Bulk, JobStatus.Running), (taken.Type, taken.Lane, taken.Priority, taken.Status));
 		Assert.Equal(artistId, taken.ArtistId);
-		Assert.Equal(1, taken.Attempts);
+		Assert.Equal((job.Id, 1), (taken.BaseId, taken.Attempt));
 		Assert.Equal(job.CreatedAt, taken.CreatedAt);
 		Assert.NotNull(taken.StartedAt);
 	}
@@ -163,7 +166,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 	}
 
 	[Fact]
-	public async Task A_job_put_back_for_retry_is_not_taken_until_its_time_and_does_not_hold_up_the_next_job()
+	public async Task Another_try_at_failed_work_is_not_taken_until_its_time_and_does_not_hold_up_the_next_job()
 	{
 		var now = DateTime.UtcNow;
 		var retried = new Job(JobType.SyncListenHistory);
@@ -171,8 +174,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 		await _queue.Enqueue(retried, CancellationToken.None);
 		await _queue.Enqueue(next, CancellationToken.None);
 		var taken = (await _queue.TakeNext(NoPauses, now, CancellationToken.None))!;
-		RetryAt(taken, now.AddMinutes(2));
-		await Save(taken);
+		await RetryAt(taken, now.AddMinutes(2));
 
 		Assert.Equal(next.Id, (await _queue.TakeNext(NoPauses, now.AddMinutes(1), CancellationToken.None))!.Id);
 		Assert.Null(await _queue.TakeNext(NoPauses, now.AddMinutes(1), CancellationToken.None));
@@ -181,8 +183,9 @@ public sealed class SqliteJobQueueTests : IDisposable
 		var again = await _queue.TakeNext(NoPauses, now.AddMinutes(2), CancellationToken.None);
 
 		Assert.NotNull(again);
-		Assert.Equal(retried.Id, again.Id);
-		Assert.Equal((2, "not connected"), (again.Attempts, again.LastError));
+		Assert.NotEqual(retried.Id, again.Id);
+		Assert.Equal((retried.Id, 2), (again.BaseId, again.Attempt));
+		Assert.Equal(["not connected"], (await _queue.Get(retried.Id, CancellationToken.None))!.Errors);
 	}
 
 	[Fact]
@@ -191,8 +194,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 		var now = DateTime.UtcNow;
 		await _queue.Enqueue(new Job(JobType.SyncListenHistory), CancellationToken.None);
 		var taken = (await _queue.TakeNext(NoPauses, now, CancellationToken.None))!;
-		RetryAt(taken, now.AddMinutes(2));
-		await Save(taken);
+		await RetryAt(taken, now.AddMinutes(2));
 
 		Assert.Null(await _queue.NextDue(now.AddMinutes(2), CancellationToken.None));
 	}
@@ -208,7 +210,8 @@ public sealed class SqliteJobQueueTests : IDisposable
 
 		var stored = await _queue.Get(taken.Id, CancellationToken.None);
 		Assert.NotNull(stored);
-		Assert.Equal((JobStatus.Failed, 1, "the library could not be read"), (stored.Status, stored.Attempts, stored.LastError));
+		Assert.Equal((JobStatus.Failed, 1), (stored.Status, stored.Attempt));
+		Assert.Equal(["the library could not be read"], stored.Errors);
 		Assert.Equal(taken.FinishedAt, stored.FinishedAt);
 		Assert.Null(await TakeNext());
 	}
@@ -255,14 +258,13 @@ public sealed class SqliteJobQueueTests : IDisposable
 		var bulk = new Job(JobType.SyncArtistWithDiscography, artistId, JobPriority.Bulk);
 		await _queue.Enqueue(bulk, CancellationToken.None);
 		var taken = (await _queue.TakeNext(NoPauses, now, CancellationToken.None))!;
-		RetryAt(taken, now.AddHours(1));
-		await Save(taken);
+		await RetryAt(taken, now.AddHours(1));
 
 		await _queue.Enqueue(new Job(JobType.SyncArtistWithDiscography, artistId), CancellationToken.None);
 
 		var again = await _queue.TakeNext(NoPauses, now, CancellationToken.None);
 		Assert.NotNull(again);
-		Assert.Equal((bulk.Id, JobPriority.Requested, 2), (again.Id, again.Priority, again.Attempts));
+		Assert.Equal((bulk.Id, JobPriority.Requested, 2), (again.BaseId, again.Priority, again.Attempt));
 	}
 
 	[Fact]
@@ -272,8 +274,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 		var artistId = ArtistId.New();
 		await _queue.Enqueue(new Job(JobType.SyncArtistWithDiscography, artistId), CancellationToken.None);
 		var taken = (await _queue.TakeNext(NoPauses, now, CancellationToken.None))!;
-		RetryAt(taken, now.AddHours(1));
-		await Save(taken);
+		await RetryAt(taken, now.AddHours(1));
 
 		await _queue.Enqueue(new Job(JobType.SyncArtistWithDiscography, artistId, JobPriority.Bulk), CancellationToken.None);
 
@@ -294,18 +295,19 @@ public sealed class SqliteJobQueueTests : IDisposable
 	}
 
 	[Fact]
-	public async Task ReleaseRunning_puts_running_jobs_back_to_be_taken_again_without_counting_the_attempt()
+	public async Task Save_queues_the_next_try_with_the_priority_the_job_was_raised_to_while_it_ran()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		await _queue.Enqueue(job, CancellationToken.None);
-		await TakeNext();
+		var artistId = ArtistId.New();
+		await _queue.Enqueue(new Job(JobType.SyncArtistWithDiscography, artistId, JobPriority.Bulk), CancellationToken.None);
+		var taken = (await TakeNext())!;
+		await _queue.Enqueue(new Job(JobType.SyncArtistWithDiscography, artistId), CancellationToken.None);
 
-		await _queue.ReleaseRunning(CancellationToken.None);
+		var retry = await RetryAt(taken, DateTime.UtcNow);
 
-		Assert.Equal(0, (await _queue.Get(job.Id, CancellationToken.None))!.Attempts);
 		var again = await TakeNext();
 		Assert.NotNull(again);
-		Assert.Equal((job.Id, 1), (again.Id, again.Attempts));
+		Assert.Equal((retry.Id, JobPriority.Requested), (again.Id, again.Priority));
+		Assert.Equal(2, StoredJobs());
 	}
 
 	[Fact]
@@ -389,7 +391,8 @@ public sealed class SqliteJobQueueTests : IDisposable
 		var again = await TakeNext();
 		Assert.NotNull(again);
 		Assert.NotEqual(failed.Id, again.Id);
-		Assert.Equal((failed.ArtistId, JobPriority.Requested, 1), (again.ArtistId, again.Priority, again.Attempts));
+		Assert.Equal((failed.ArtistId, JobPriority.Requested, 1), (again.ArtistId, again.Priority, again.Attempt));
+		Assert.Equal(again.Id, again.BaseId);
 		Assert.Equal(JobStatus.Failed, (await _queue.Get(failed.Id, CancellationToken.None))!.Status);
 	}
 
@@ -407,7 +410,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 	}
 
 	[Fact]
-	public async Task RemoveEndedBefore_removes_completed_and_failed_jobs_that_ended_before_the_time_with_their_attempts()
+	public async Task RemoveEndedBefore_removes_completed_and_failed_jobs_that_ended_before_the_time()
 	{
 		var completed = await Complete(new Job(JobType.SyncLibrary));
 		var failed = await Fail(new Job(JobType.SyncListenHistory));
@@ -416,8 +419,8 @@ public sealed class SqliteJobQueueTests : IDisposable
 
 		Assert.Equal(2, removed);
 		Assert.Equal(0, StoredJobs());
-		Assert.Empty(await _queue.GetAttempts(completed.Id, CancellationToken.None));
-		Assert.Empty(await _queue.GetAttempts(failed.Id, CancellationToken.None));
+		Assert.Null(await _queue.Get(completed.Id, CancellationToken.None));
+		Assert.Null(await _queue.Get(failed.Id, CancellationToken.None));
 	}
 
 	[Fact]
@@ -431,8 +434,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 		var waitingToRetry = new Job(JobType.SyncAllArtistsWithDiscography);
 		await _queue.Enqueue(waitingToRetry, CancellationToken.None);
 		var taken = (await TakeNext())!;
-		RetryAt(taken, Later);
-		await Save(taken);
+		await RetryAt(taken, Later);
 		await _queue.Enqueue(new Job(JobType.SyncDueArtistsWithDiscography), CancellationToken.None);
 
 		var removed = await _queue.RemoveEndedBefore(recent.FinishedAt!.Value, CancellationToken.None);
@@ -440,8 +442,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 		Assert.Equal(1, removed);
 		Assert.Null(await _queue.Get(old.Id, CancellationToken.None));
 		Assert.NotNull(await _queue.Get(recent.Id, CancellationToken.None));
-		Assert.Single(await _queue.GetAttempts(recent.Id, CancellationToken.None));
-		Assert.Equal(4, StoredJobs());
+		Assert.Equal(5, StoredJobs());
 	}
 
 	[Fact]
@@ -497,60 +498,30 @@ public sealed class SqliteJobQueueTests : IDisposable
 	}
 
 	[Fact]
-	public async Task A_job_that_has_not_run_has_no_attempts()
+	public async Task GetRuns_lists_every_try_at_the_work_first_to_last_with_what_went_wrong()
 	{
+		var other = await Complete(new Job(JobType.SyncListenHistory));
 		var job = new Job(JobType.SyncLibrary);
 		await _queue.Enqueue(job, CancellationToken.None);
+		var first = (await TakeNext())!;
+		var retry = first.Fail(["The catalogue could not be read: database is locked", "It said \"no\", twice"], mayPass: true, DateTime.UtcNow.AddHours(-1))!;
+		await _queue.Save(first, retry, CancellationToken.None);
+		var second = (await TakeNext())!;
+		second.MarkAsCompleted();
+		await Save(second);
 
-		Assert.Empty(await _queue.GetAttempts(job.Id, CancellationToken.None));
+		var runs = await _queue.GetRuns(job.Id, CancellationToken.None);
+
+		Assert.Equal([(job.Id, 1, JobStatus.Failed), (retry.Id, 2, JobStatus.Completed)], runs.Select(run => (run.Id, run.Attempt, run.Status)));
+		Assert.Equal(["The catalogue could not be read: database is locked", "It said \"no\", twice"], runs[0].Errors);
+		Assert.Empty(runs[1].Errors);
+		Assert.Equal(retry.NotBefore, runs[1].NotBefore);
+		Assert.Equal(other.Id, Assert.Single(await _queue.GetRuns(other.Id, CancellationToken.None)).Id);
 	}
 
 	[Fact]
-	public async Task Save_round_trips_the_attempt_with_its_times_outcome_and_errors()
+	public async Task GetRuns_is_empty_for_work_that_is_not_stored()
 	{
-		var started = Morning.UtcDateTime;
-		await _queue.Enqueue(new Job(JobType.SyncLibrary), CancellationToken.None);
-		var taken = (await TakeNext())!;
-		RetryAt(taken, Later);
-		var attempt = new JobAttempt(taken.Id, 1, started, started.AddSeconds(42), JobAttemptOutcome.WillRetry, ["The catalogue could not be read: database is locked", "It said \"no\", twice"]);
-
-		await _queue.Save(taken, attempt, CancellationToken.None);
-
-		var stored = Assert.Single(await _queue.GetAttempts(taken.Id, CancellationToken.None));
-		Assert.Equal((taken.Id, 1, started, started.AddSeconds(42), JobAttemptOutcome.WillRetry), (stored.JobId, stored.Number, stored.StartedAt, stored.FinishedAt, stored.Outcome));
-		Assert.Equal(DateTimeKind.Utc, stored.StartedAt.Kind);
-		Assert.Equal(attempt.Errors, stored.Errors);
-	}
-
-	[Fact]
-	public async Task GetAttempts_lists_only_that_jobs_attempts_first_to_last()
-	{
-		var started = Morning.UtcDateTime;
-		var other = await Complete(new Job(JobType.SyncListenHistory));
-		await _queue.Enqueue(new Job(JobType.SyncLibrary), CancellationToken.None);
-		var taken = (await TakeNext())!;
-		await _queue.Save(taken, new JobAttempt(taken.Id, 2, started.AddMinutes(1), started.AddMinutes(2), JobAttemptOutcome.Completed, []), CancellationToken.None);
-		await _queue.Save(taken, new JobAttempt(taken.Id, 1, started, started.AddSeconds(5), JobAttemptOutcome.WillRetry, ["not connected"]), CancellationToken.None);
-
-		var attempts = await _queue.GetAttempts(taken.Id, CancellationToken.None);
-
-		Assert.Equal([(1, JobAttemptOutcome.WillRetry), (2, JobAttemptOutcome.Completed)], attempts.Select(attempt => (attempt.Number, attempt.Outcome)));
-		Assert.Empty(attempts[1].Errors);
-		Assert.Single(await _queue.GetAttempts(other.Id, CancellationToken.None));
-	}
-
-	[Fact]
-	public async Task Save_replaces_an_attempt_already_stored_under_the_same_number()
-	{
-		var started = Morning.UtcDateTime;
-		await _queue.Enqueue(new Job(JobType.SyncLibrary), CancellationToken.None);
-		var taken = (await TakeNext())!;
-		await _queue.Save(taken, new JobAttempt(taken.Id, 1, started, started.AddSeconds(5), JobAttemptOutcome.Interrupted, []), CancellationToken.None);
-
-		await _queue.Save(taken, new JobAttempt(taken.Id, 1, started.AddMinutes(1), started.AddMinutes(2), JobAttemptOutcome.Failed, ["not connected"]), CancellationToken.None);
-
-		var stored = Assert.Single(await _queue.GetAttempts(taken.Id, CancellationToken.None));
-		Assert.Equal((started.AddMinutes(1), JobAttemptOutcome.Failed), (stored.StartedAt, stored.Outcome));
-		Assert.Equal(["not connected"], stored.Errors);
+		Assert.Empty(await _queue.GetRuns(Guid.NewGuid(), CancellationToken.None));
 	}
 }

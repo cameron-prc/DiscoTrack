@@ -10,20 +10,28 @@ namespace DiscoTrack.Infrastructure.Jobs;
 
 public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue, IDisposable
 {
-	private const string Columns = "Id, Type, Lane, Priority, Status, Target, Attempts, NotBefore, LastError, CreatedAt, UpdatedAt, StartedAt, FinishedAt";
+	private const string Columns = "Id, BaseId, Type, Lane, Priority, Status, Target, Attempt, NotBefore, Errors, CreatedAt, UpdatedAt, StartedAt, FinishedAt";
 
 	// The same work already pending or running is not queued twice. The job in place takes the higher priority,
-	// and stops waiting to be tried again when the new request outranks it.
+	// and stops waiting when the new request outranks it.
 	private const string InsertJob = $"""
 		INSERT INTO Jobs ({Columns})
-		VALUES (@Id, @Type, @Lane, @Priority, @Status, @Target, @Attempts, @NotBefore, @LastError, @CreatedAt, @UpdatedAt, @StartedAt, @FinishedAt)
+		VALUES (@Id, @BaseId, @Type, @Lane, @Priority, @Status, @Target, @Attempt, @NotBefore, @Errors, @CreatedAt, @UpdatedAt, @StartedAt, @FinishedAt)
 		ON CONFLICT (Type, Target) WHERE Status IN ('Pending', 'Running') DO UPDATE SET
 			NotBefore = CASE WHEN excluded.Priority > Priority THEN NULL ELSE NotBefore END,
 			Priority = MAX(Priority, excluded.Priority)
 		""";
 
+	// The job before it was running until now, so nothing else can hold its place. It takes that job's stored priority,
+	// which may have been raised while it ran.
+	private const string InsertRetry = $"""
+		INSERT INTO Jobs ({Columns})
+		VALUES (@Id, @BaseId, @Type, @Lane, (SELECT Priority FROM Jobs WHERE BaseId = @BaseId AND Attempt = @Attempt - 1),
+			@Status, @Target, @Attempt, @NotBefore, @Errors, @CreatedAt, @UpdatedAt, @StartedAt, @FinishedAt)
+		""";
+
 	private const string TakeNextJob = $"""
-		UPDATE Jobs SET Status = 'Running', Attempts = Attempts + 1, NotBefore = NULL, StartedAt = @Now, FinishedAt = NULL, UpdatedAt = @Now
+		UPDATE Jobs SET Status = 'Running', StartedAt = @Now, UpdatedAt = @Now
 		WHERE Id = (
 			SELECT Id FROM Jobs
 			WHERE Status = 'Pending' AND (NotBefore IS NULL OR NotBefore <= @Now) AND Lane NOT IN @PausedLanes
@@ -33,33 +41,19 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		""";
 
 	private const string UpdateJob = """
-		UPDATE Jobs SET Status = @Status, Attempts = @Attempts, NotBefore = @NotBefore, LastError = @LastError,
-			UpdatedAt = @UpdatedAt, StartedAt = @StartedAt, FinishedAt = @FinishedAt
+		UPDATE Jobs SET Status = @Status, Errors = @Errors, UpdatedAt = @UpdatedAt, FinishedAt = @FinishedAt
 		WHERE Id = @Id
 		""";
 
 	private const string SelectNextDue = "SELECT MIN(NotBefore) FROM Jobs WHERE Status = 'Pending' AND NotBefore > @Now";
 
-	// An attempt that was stopped part way does not count, so the next one takes its number and its place
-	private const string UpsertAttempt = """
-		INSERT INTO JobAttempts (JobId, Number, StartedAt, FinishedAt, Outcome, Errors)
-		VALUES (@JobId, @Number, @StartedAt, @FinishedAt, @Outcome, @Errors)
-		ON CONFLICT (JobId, Number) DO UPDATE SET
-			StartedAt = excluded.StartedAt, FinishedAt = excluded.FinishedAt, Outcome = excluded.Outcome, Errors = excluded.Errors
-		""";
-
-	private const string SelectAttempts = "SELECT JobId, Number, StartedAt, FinishedAt, Outcome, Errors FROM JobAttempts WHERE JobId = @JobId ORDER BY Number";
-
-	// The attempt each job was part way through never ended, so it is taken back off the count
-	private const string ReleaseRunningJobs = "UPDATE Jobs SET Status = 'Pending', Attempts = MAX(0, Attempts - 1) WHERE Status = 'Running'";
-
 	private const string EndedBefore = "Status IN ('Completed', 'Failed') AND FinishedAt < @EndedBefore";
-
-	private const string DeleteAttemptsOfEndedJobs = $"DELETE FROM JobAttempts WHERE JobId IN (SELECT Id FROM Jobs WHERE {EndedBefore})";
 
 	private const string DeleteEndedJobs = $"DELETE FROM Jobs WHERE {EndedBefore}";
 
 	private const string SelectJob = $"SELECT {Columns} FROM Jobs WHERE Id = @Id";
+
+	private const string SelectRuns = $"SELECT {Columns} FROM Jobs WHERE BaseId = @BaseId ORDER BY Attempt";
 
 	private const string SelectRunning = $"SELECT {Columns} FROM Jobs WHERE Status = 'Running' ORDER BY StartedAt, Id";
 
@@ -128,28 +122,22 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		return row is null ? null : ToJob(row);
 	}
 
-	public async Task Save(Job job, JobAttempt attempt, CancellationToken ct)
+	public async Task Save(Job job, Job? retry, CancellationToken ct)
 	{
 		await using var connection = await Open(ct);
 		await using var transaction = await connection.BeginTransactionAsync(ct);
 
 		await connection.ExecuteAsync(UpdateJob, ToRow(job), transaction);
-		await connection.ExecuteAsync(
-			UpsertAttempt,
-			new AttemptRow
-			{
-				JobId = attempt.JobId.ToString(),
-				Number = attempt.Number,
-				StartedAt = Format(attempt.StartedAt),
-				FinishedAt = Format(attempt.FinishedAt),
-				Outcome = attempt.Outcome.ToString(),
-				Errors = JsonSerializer.Serialize(attempt.Errors),
-			},
-			transaction);
+
+		if (retry is not null)
+		{
+			await connection.ExecuteAsync(InsertRetry, ToRow(retry), transaction);
+		}
+
 		await transaction.CommitAsync(ct);
 
-		// A job put back may be the next one to run
-		if (job.Status == JobStatus.Pending)
+		// The worker looks again so it sleeps no longer than the new job's wait
+		if (retry is not null)
 		{
 			Signal();
 		}
@@ -169,24 +157,11 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		await _work.WaitAsync(atMost > TimeSpan.Zero ? atMost : TimeSpan.Zero, ct);
 	}
 
-	public async Task ReleaseRunning(CancellationToken ct)
-	{
-		await using var connection = await Open(ct);
-
-		await connection.ExecuteAsync(ReleaseRunningJobs);
-	}
-
 	public async Task<int> RemoveEndedBefore(DateTime endedBefore, CancellationToken ct)
 	{
 		await using var connection = await Open(ct);
-		await using var transaction = await connection.BeginTransactionAsync(ct);
-		var parameters = new { EndedBefore = Format(endedBefore) };
 
-		await connection.ExecuteAsync(DeleteAttemptsOfEndedJobs, parameters, transaction);
-		var removed = await connection.ExecuteAsync(DeleteEndedJobs, parameters, transaction);
-		await transaction.CommitAsync(ct);
-
-		return removed;
+		return await connection.ExecuteAsync(DeleteEndedJobs, new { EndedBefore = Format(endedBefore) });
 	}
 
 	public async Task<Job?> Get(Guid jobId, CancellationToken ct)
@@ -198,18 +173,12 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		return row is null ? null : ToJob(row);
 	}
 
-	public async Task<IReadOnlyList<JobAttempt>> GetAttempts(Guid jobId, CancellationToken ct)
+	public async Task<IReadOnlyList<Job>> GetRuns(Guid baseId, CancellationToken ct)
 	{
 		await using var connection = await Open(ct);
 
-		return (await connection.QueryAsync<AttemptRow>(SelectAttempts, new { JobId = jobId.ToString() }))
-			.Select(row => new JobAttempt(
-				Guid.Parse(row.JobId),
-				row.Number,
-				Parse(row.StartedAt),
-				Parse(row.FinishedAt),
-				Enum.Parse<JobAttemptOutcome>(row.Outcome),
-				JsonSerializer.Deserialize<List<string>>(row.Errors) ?? []))
+		return (await connection.QueryAsync<JobRow>(SelectRuns, new { BaseId = baseId.ToString() }))
+			.Select(ToJob)
 			.ToList();
 	}
 
@@ -310,14 +279,15 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		return new JobRow
 		{
 			Id = job.Id.ToString(),
+			BaseId = job.BaseId.ToString(),
 			Type = job.Type.ToString(),
 			Lane = job.Lane.ToString(),
 			Priority = (int)job.Priority,
 			Status = job.Status.ToString(),
 			Target = job.TargetId?.ToString() ?? "",
-			Attempts = job.Attempts,
+			Attempt = job.Attempt,
 			NotBefore = job.NotBefore is { } notBefore ? Format(notBefore) : null,
-			LastError = job.LastError,
+			Errors = JsonSerializer.Serialize(job.Errors),
 			CreatedAt = Format(job.CreatedAt),
 			UpdatedAt = Format(job.UpdatedAt),
 			StartedAt = job.StartedAt is { } startedAt ? Format(startedAt) : null,
@@ -329,14 +299,15 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 	{
 		return new Job(
 			Guid.Parse(row.Id),
+			Guid.Parse(row.BaseId),
 			Enum.Parse<JobType>(row.Type),
 			Enum.Parse<JobLane>(row.Lane),
 			(JobPriority)row.Priority,
 			Enum.Parse<JobStatus>(row.Status),
 			row.Target.Length == 0 ? null : Guid.Parse(row.Target),
-			row.Attempts,
+			row.Attempt,
 			row.NotBefore is null ? null : Parse(row.NotBefore),
-			row.LastError,
+			JsonSerializer.Deserialize<List<string>>(row.Errors) ?? [],
 			Parse(row.CreatedAt),
 			Parse(row.UpdatedAt),
 			row.StartedAt is null ? null : Parse(row.StartedAt),
@@ -354,16 +325,6 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		return DateTime.Parse(time, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
 	}
 
-	private sealed class AttemptRow
-	{
-		public string JobId { get; init; } = "";
-		public int Number { get; init; }
-		public string StartedAt { get; init; } = "";
-		public string FinishedAt { get; init; } = "";
-		public string Outcome { get; init; } = "";
-		public string Errors { get; init; } = "";
-	}
-
 	private sealed class ScheduledRunRow
 	{
 		public string JobType { get; init; } = "";
@@ -379,14 +340,15 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 	private sealed class JobRow
 	{
 		public string Id { get; init; } = "";
+		public string BaseId { get; init; } = "";
 		public string Type { get; init; } = "";
 		public string Lane { get; init; } = "";
 		public int Priority { get; init; }
 		public string Status { get; init; } = "";
 		public string Target { get; init; } = "";
-		public int Attempts { get; init; }
+		public int Attempt { get; init; }
 		public string? NotBefore { get; init; }
-		public string? LastError { get; init; }
+		public string Errors { get; init; } = "[]";
 		public string CreatedAt { get; init; } = "";
 		public string UpdatedAt { get; init; } = "";
 		public string? StartedAt { get; init; }

@@ -15,10 +15,7 @@ public class JobRunner(
 	{
 		logger.LogInformation("{JobType} job {JobId} started", job.Type, job.Id);
 
-		var number = job.Attempts;
-		var startedAt = job.StartedAt ?? job.UpdatedAt;
-		var outcome = JobAttemptOutcome.Completed;
-		IReadOnlyList<string> errors = [];
+		Job? retry = null;
 
 		try
 		{
@@ -26,28 +23,29 @@ public class JobRunner(
 			job.MarkAsCompleted();
 			logger.LogInformation("{JobType} job {JobId} completed", job.Type, job.Id);
 		}
-		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-		{
-			job.MarkAsInterrupted();
-			outcome = JobAttemptOutcome.Interrupted;
-			logger.LogWarning("{JobType} job {JobId} stopped part way and will start again", job.Type, job.Id);
-		}
 		catch (Exception exception)
 		{
-			errors = exception is JobFailedException failed ? failed.Errors : [exception.Message];
-			outcome = job.Fail(errors, mayPass: exception is JobRetryException, timeProvider.GetUtcNow().UtcDateTime);
+			var now = timeProvider.GetUtcNow().UtcDateTime;
 
-			if (outcome == JobAttemptOutcome.WillRetry)
+			retry = exception switch
 			{
-				logger.LogWarning("{JobType} job {JobId} failed on attempt {Attempts} and will run again at {NotBefore}: {Message}", job.Type, job.Id, job.Attempts, job.NotBefore, exception.Message);
+				OperationCanceledException when cancellationToken.IsCancellationRequested => job.FailAsStopped(now),
+				JobRetryException mayPass => job.Fail(mayPass.Errors, mayPass: true, now),
+				JobFailedException failed => job.Fail(failed.Errors, mayPass: false, now),
+				_ => job.Fail([exception.Message], mayPass: false, now),
+			};
+
+			if (retry is null)
+			{
+				logger.LogError(exception, "{JobType} job {JobId} failed on attempt {Attempt} and will not be tried again", job.Type, job.Id, job.Attempt);
 			}
 			else
 			{
-				logger.LogError(exception, "{JobType} job {JobId} failed after {Attempts} attempts", job.Type, job.Id, job.Attempts);
+				logger.LogWarning("{JobType} job {JobId} failed on attempt {Attempt} and will be tried again at {NotBefore}: {Message}", job.Type, job.Id, job.Attempt, retry.NotBefore, exception.Message);
 			}
 		}
 
-		await jobQueue.Save(job, new JobAttempt(job.Id, number, startedAt, job.UpdatedAt, outcome, errors), CancellationToken.None);
+		await jobQueue.Save(job, retry, CancellationToken.None);
 	}
 
 	// A handler that hangs would hold up every job behind it, so it is stopped once the limit passes.
