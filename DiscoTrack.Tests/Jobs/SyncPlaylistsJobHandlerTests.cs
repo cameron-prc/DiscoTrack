@@ -53,7 +53,6 @@ public class SyncPlaylistsJobHandlerTests
 
 		await Handler().Execute(new Job(JobType.SyncPlaylists), CancellationToken.None);
 
-		Assert.Equal([JobLane.Spotify, JobLane.YouTube], _enqueued.Select(job => job.Lane));
 	}
 
 	[Fact]

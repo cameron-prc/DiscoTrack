@@ -9,9 +9,27 @@ public class LanePausesTests
 	private readonly LanePauses _pauses = new();
 
 	[Fact]
+	public void Every_job_type_runs_in_exactly_one_lane()
+	{
+		var types = Enum.GetValues<JobLane>().SelectMany(lane => _pauses.JobTypesIn(lane)).ToList();
+
+		Assert.Equal(Enum.GetValues<JobType>().Order(), types.Order());
+	}
+
+	[Fact]
+	public void A_job_runs_in_the_lane_of_the_provider_it_calls()
+	{
+		Assert.Equal([JobType.SyncAlbumWithDiscography, JobType.SyncArtistWithDiscography], _pauses.JobTypesIn(JobLane.MusicBrainz).Order());
+		Assert.Equal([JobType.SyncListenHistory, JobType.SyncPlaylists, JobType.SyncPlaylist], _pauses.JobTypesIn(JobLane.Spotify).Order());
+		Assert.Equal(
+			[JobType.SyncLibrary, JobType.SyncAllArtistsWithDiscography, JobType.SyncDueArtistsWithDiscography, JobType.TrimJobHistory],
+			_pauses.JobTypesIn(JobLane.Local).Order());
+	}
+
+	[Fact]
 	public void No_lane_is_paused_to_begin_with()
 	{
-		Assert.Empty(_pauses.Current(Now));
+		Assert.All(Enum.GetValues<JobLane>(), lane => Assert.Null(_pauses.PausedUntil(lane, Now)));
 	}
 
 	[Fact]
@@ -19,9 +37,9 @@ public class LanePausesTests
 	{
 		_pauses.Pause(JobLane.MusicBrainz, Now.AddMinutes(1));
 
-		Assert.Equal(Now.AddMinutes(1), Assert.Single(_pauses.Current(Now)).Value);
-		Assert.Equal(JobLane.MusicBrainz, Assert.Single(_pauses.Current(Now.AddSeconds(59))).Key);
-		Assert.Empty(_pauses.Current(Now.AddMinutes(1)));
+		Assert.Equal(Now.AddMinutes(1), _pauses.PausedUntil(JobLane.MusicBrainz, Now));
+		Assert.Equal(Now.AddMinutes(1), _pauses.PausedUntil(JobLane.MusicBrainz, Now.AddSeconds(59)));
+		Assert.Null(_pauses.PausedUntil(JobLane.MusicBrainz, Now.AddMinutes(1)));
 	}
 
 	[Fact]
@@ -31,7 +49,7 @@ public class LanePausesTests
 
 		_pauses.Pause(JobLane.Spotify, Now.AddMinutes(1));
 
-		Assert.Equal(Now.AddMinutes(5), _pauses.Current(Now)[JobLane.Spotify]);
+		Assert.Equal(Now.AddMinutes(5), _pauses.PausedUntil(JobLane.Spotify, Now));
 	}
 
 	[Fact]
@@ -42,8 +60,8 @@ public class LanePausesTests
 
 		_pauses.Pause(JobLane.Spotify, Now.AddMinutes(5));
 
-		var current = _pauses.Current(Now);
-		Assert.Equal(Now.AddMinutes(5), current[JobLane.Spotify]);
-		Assert.Equal(Now.AddMinutes(2), current[JobLane.MusicBrainz]);
+		Assert.Equal(Now.AddMinutes(5), _pauses.PausedUntil(JobLane.Spotify, Now));
+		Assert.Equal(Now.AddMinutes(2), _pauses.PausedUntil(JobLane.MusicBrainz, Now));
+		Assert.Null(_pauses.PausedUntil(JobLane.Local, Now));
 	}
 }

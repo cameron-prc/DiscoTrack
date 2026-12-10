@@ -41,7 +41,7 @@ public class JobRunnerTests
 		var id = Guid.CreateVersion7();
 		var startedAt = Now.UtcDateTime;
 
-		return new Job(id, id, type, JobLanes.For(type), JobPriority.Requested, JobStatus.Running, null, attempt, null, [], startedAt, startedAt, startedAt, null);
+		return new Job(id, id, type, JobPriority.Requested, JobStatus.Running, null, attempt, null, [], startedAt, startedAt, startedAt, null);
 	}
 
 	private void HandlerThrows(Exception exception)

@@ -14,7 +14,7 @@ public class JobTests
 	{
 		var id = Guid.CreateVersion7();
 
-		return new Job(id, attempt == 1 ? id : Guid.CreateVersion7(), JobType.SyncLibrary, JobLane.Local, JobPriority.Bulk, JobStatus.Running, null, attempt, null, [], Now, Now, Now, null);
+		return new Job(id, attempt == 1 ? id : Guid.CreateVersion7(), JobType.SyncLibrary, JobPriority.Bulk, JobStatus.Running, null, attempt, null, [], Now, Now, Now, null);
 	}
 
 	[Fact]
@@ -60,30 +60,13 @@ public class JobTests
 		Assert.Null(job.TargetId);
 	}
 
-	[Theory]
-	[InlineData(JobType.SyncLibrary, JobLane.Local)]
-	[InlineData(JobType.SyncAllArtistsWithDiscography, JobLane.Local)]
-	[InlineData(JobType.SyncDueArtistsWithDiscography, JobLane.Local)]
-	[InlineData(JobType.SyncPlaylists, JobLane.Local)]
-	[InlineData(JobType.TrimJobHistory, JobLane.Local)]
-	[InlineData(JobType.SyncAlbumWithDiscography, JobLane.MusicBrainz)]
-	[InlineData(JobType.SyncArtistWithDiscography, JobLane.MusicBrainz)]
-	[InlineData(JobType.SyncListenHistory, JobLane.Spotify)]
-	public void A_job_runs_in_the_lane_of_the_provider_it_calls(JobType type, JobLane lane)
-	{
-		Assert.Equal(lane, new Job(type).Lane);
-	}
-
 	[Fact]
-	public void A_job_for_a_playlist_runs_in_the_lane_of_the_playlists_provider_and_targets_the_playlist()
+	public void A_job_for_a_playlist_targets_the_playlist()
 	{
-		var spotify = new Playlist { ExternalId = new SpotifyPlaylistId("pl-road-trip"), Name = "Road Trip" };
 		var youTube = new Playlist { ExternalId = new YouTubePlaylistId("PLexampleRoadTrip0001"), Name = "Videos" };
 
 		var job = new Job(JobType.SyncPlaylist, youTube, JobPriority.Bulk);
 
-		Assert.Equal(JobLane.Spotify, new Job(JobType.SyncPlaylist, spotify).Lane);
-		Assert.Equal(JobLane.YouTube, job.Lane);
 		Assert.Equal(youTube.Id, job.PlaylistId);
 		Assert.Equal(youTube.Id.Value, job.TargetId);
 		Assert.Equal(JobPriority.Bulk, job.Priority);
@@ -102,7 +85,7 @@ public class JobTests
 		Assert.NotNull(retry);
 		Assert.NotEqual(job.Id, retry.Id);
 		Assert.Equal((job.BaseId, 2, JobStatus.Pending), (retry.BaseId, retry.Attempt, retry.Status));
-		Assert.Equal((job.Type, job.Lane, job.Priority), (retry.Type, retry.Lane, retry.Priority));
+		Assert.Equal((job.Type, job.Priority), (retry.Type, retry.Priority));
 		Assert.Equal(Now + JobRetryPolicy.DelayAfter(1), retry.NotBefore);
 		Assert.Empty(retry.Errors);
 		Assert.Null(retry.StartedAt);
@@ -113,7 +96,7 @@ public class JobTests
 	{
 		var artistId = ArtistId.New();
 		var baseId = Guid.CreateVersion7();
-		var job = new Job(Guid.CreateVersion7(), baseId, JobType.SyncArtistWithDiscography, JobLane.MusicBrainz, JobPriority.Bulk, JobStatus.Running, artistId.Value, 3, Now, [], Now, Now, Now, null);
+		var job = new Job(Guid.CreateVersion7(), baseId, JobType.SyncArtistWithDiscography, JobPriority.Bulk, JobStatus.Running, artistId.Value, 3, Now, [], Now, Now, Now, null);
 
 		var retry = job.Fail(["not connected"], mayPass: true, Now);
 
@@ -184,12 +167,12 @@ public class JobTests
 		var target = Guid.CreateVersion7();
 		var baseId = Guid.CreateVersion7();
 
-		var job = new Job(Guid.CreateVersion7(), baseId, JobType.SyncArtistWithDiscography, JobLane.MusicBrainz, JobPriority.Bulk, JobStatus.Pending, target, 2, Now.AddMinutes(10), ["not connected"], Now, Now.AddMinutes(1), Now, null);
+		var job = new Job(Guid.CreateVersion7(), baseId, JobType.SyncArtistWithDiscography, JobPriority.Bulk, JobStatus.Pending, target, 2, Now.AddMinutes(10), ["not connected"], Now, Now.AddMinutes(1), Now, null);
 
 		Assert.Equal(new ArtistId(target), job.ArtistId);
 		Assert.Null(job.AlbumId);
 		Assert.Null(job.PlaylistId);
-		Assert.Equal((baseId, JobLane.MusicBrainz, JobPriority.Bulk, 2), (job.BaseId, job.Lane, job.Priority, job.Attempt));
+		Assert.Equal((baseId, JobPriority.Bulk, 2), (job.BaseId, job.Priority, job.Attempt));
 		Assert.Equal(["not connected"], job.Errors);
 		Assert.Equal(Now.AddMinutes(10), job.NotBefore);
 	}
@@ -199,14 +182,14 @@ public class JobTests
 	{
 		var playlist = new Playlist { ExternalId = new YouTubePlaylistId("PLexampleRoadTrip0001"), Name = "Videos" };
 		var baseId = Guid.CreateVersion7();
-		var failed = new Job(Guid.CreateVersion7(), baseId, JobType.SyncPlaylist, JobLane.YouTube, JobPriority.Bulk, JobStatus.Running, playlist.Id.Value, 3, Now, [], Now, Now, Now, null);
+		var failed = new Job(Guid.CreateVersion7(), baseId, JobType.SyncPlaylist, JobPriority.Bulk, JobStatus.Running, playlist.Id.Value, 3, Now, [], Now, Now, Now, null);
 		failed.Fail(["YouTube is not connected"], mayPass: false, Now);
 
 		var fresh = failed.Fresh();
 
 		Assert.NotEqual(failed.Id, fresh.Id);
 		Assert.Equal((fresh.Id, 1), (fresh.BaseId, fresh.Attempt));
-		Assert.Equal((JobType.SyncPlaylist, JobLane.YouTube, (PlaylistId?)playlist.Id), (fresh.Type, fresh.Lane, fresh.PlaylistId));
+		Assert.Equal((JobType.SyncPlaylist, (PlaylistId?)playlist.Id), (fresh.Type, fresh.PlaylistId));
 		Assert.Equal((JobStatus.Pending, JobPriority.Requested), (fresh.Status, fresh.Priority));
 		Assert.Empty(fresh.Errors);
 		Assert.Null(fresh.StartedAt);

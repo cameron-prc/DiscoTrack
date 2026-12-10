@@ -14,7 +14,7 @@ namespace DiscoTrack.Infrastructure.Tests.Jobs;
 
 public sealed class SqliteJobQueueTests : IDisposable
 {
-	private static readonly IReadOnlyCollection<JobLane> NoPauses = [];
+	private static readonly IReadOnlyCollection<JobType> AllTypes = Enum.GetValues<JobType>();
 	private static readonly DateTimeOffset Morning = new(2026, 12, 4, 9, 0, 0, 123, TimeSpan.Zero);
 
 	private readonly TestDatabase _db = new();
@@ -28,7 +28,6 @@ public sealed class SqliteJobQueueTests : IDisposable
 
 	public void Dispose()
 	{
-		_queue.Dispose();
 		_db.Dispose();
 	}
 
@@ -37,9 +36,10 @@ public sealed class SqliteJobQueueTests : IDisposable
 		get { return DateTime.UtcNow.AddMinutes(1); }
 	}
 
-	private Task<Job?> TakeNext(params JobLane[] pausedLanes)
+	// With no types given, takes a job of any type
+	private Task<Job?> TakeNext(params JobType[] types)
 	{
-		return _queue.TakeNext(pausedLanes, Later, CancellationToken.None);
+		return _queue.TakeNext(types.Length == 0 ? AllTypes : types, Later, CancellationToken.None);
 	}
 
 	private int StoredJobs()
@@ -90,7 +90,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 	public async Task A_fresh_queue_has_nothing_to_take_and_nothing_due()
 	{
 		Assert.Null(await TakeNext());
-		Assert.Null(await _queue.NextDue(DateTime.UtcNow, CancellationToken.None));
+		Assert.Null(await _queue.NextDue(AllTypes, DateTime.UtcNow, CancellationToken.None));
 		Assert.Equal(0, StoredJobs());
 		Assert.Empty(await _queue.GetRunning(CancellationToken.None));
 		Assert.Empty(await _queue.GetPending(5, CancellationToken.None));
@@ -109,7 +109,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 
 		Assert.NotNull(taken);
 		Assert.Equal(job.Id, taken.Id);
-		Assert.Equal((JobType.SyncArtistWithDiscography, JobLane.MusicBrainz, JobPriority.Bulk, JobStatus.Running), (taken.Type, taken.Lane, taken.Priority, taken.Status));
+		Assert.Equal((JobType.SyncArtistWithDiscography, JobPriority.Bulk, JobStatus.Running), (taken.Type, taken.Priority, taken.Status));
 		Assert.Equal(artistId, taken.ArtistId);
 		Assert.Equal((job.Id, 1), (taken.BaseId, taken.Attempt));
 		Assert.Equal(job.CreatedAt, taken.CreatedAt);
@@ -153,16 +153,16 @@ public sealed class SqliteJobQueueTests : IDisposable
 	}
 
 	[Fact]
-	public async Task TakeNext_leaves_jobs_in_a_paused_lane_and_takes_the_next_job_in_another()
+	public async Task TakeNext_takes_only_jobs_of_the_given_types_however_high_the_priority_of_the_others()
 	{
 		var musicBrainz = new Job(JobType.SyncArtistWithDiscography, ArtistId.New());
 		var spotify = new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk);
 		await _queue.Enqueue(musicBrainz, CancellationToken.None);
 		await _queue.Enqueue(spotify, CancellationToken.None);
 
-		Assert.Equal(spotify.Id, (await TakeNext(JobLane.MusicBrainz))!.Id);
-		Assert.Null(await TakeNext(JobLane.MusicBrainz));
-		Assert.Equal(musicBrainz.Id, (await TakeNext())!.Id);
+		Assert.Equal(spotify.Id, (await TakeNext(JobType.SyncListenHistory, JobType.SyncPlaylist))!.Id);
+		Assert.Null(await TakeNext(JobType.SyncListenHistory, JobType.SyncPlaylist));
+		Assert.Equal(musicBrainz.Id, (await TakeNext(JobType.SyncArtistWithDiscography))!.Id);
 	}
 
 	[Fact]
@@ -173,14 +173,15 @@ public sealed class SqliteJobQueueTests : IDisposable
 		var next = new Job(JobType.SyncLibrary, priority: JobPriority.Bulk);
 		await _queue.Enqueue(retried, CancellationToken.None);
 		await _queue.Enqueue(next, CancellationToken.None);
-		var taken = (await _queue.TakeNext(NoPauses, now, CancellationToken.None))!;
+		var taken = (await _queue.TakeNext(AllTypes, now, CancellationToken.None))!;
 		await RetryAt(taken, now.AddMinutes(2));
 
-		Assert.Equal(next.Id, (await _queue.TakeNext(NoPauses, now.AddMinutes(1), CancellationToken.None))!.Id);
-		Assert.Null(await _queue.TakeNext(NoPauses, now.AddMinutes(1), CancellationToken.None));
-		Assert.Equal(now.AddMinutes(2), await _queue.NextDue(now.AddMinutes(1), CancellationToken.None));
+		Assert.Equal(next.Id, (await _queue.TakeNext(AllTypes, now.AddMinutes(1), CancellationToken.None))!.Id);
+		Assert.Null(await _queue.TakeNext(AllTypes, now.AddMinutes(1), CancellationToken.None));
+		Assert.Equal(now.AddMinutes(2), await _queue.NextDue(AllTypes, now.AddMinutes(1), CancellationToken.None));
+		Assert.Null(await _queue.NextDue([JobType.SyncLibrary], now.AddMinutes(1), CancellationToken.None));
 
-		var again = await _queue.TakeNext(NoPauses, now.AddMinutes(2), CancellationToken.None);
+		var again = await _queue.TakeNext(AllTypes, now.AddMinutes(2), CancellationToken.None);
 
 		Assert.NotNull(again);
 		Assert.NotEqual(retried.Id, again.Id);
@@ -193,10 +194,10 @@ public sealed class SqliteJobQueueTests : IDisposable
 	{
 		var now = DateTime.UtcNow;
 		await _queue.Enqueue(new Job(JobType.SyncListenHistory), CancellationToken.None);
-		var taken = (await _queue.TakeNext(NoPauses, now, CancellationToken.None))!;
+		var taken = (await _queue.TakeNext(AllTypes, now, CancellationToken.None))!;
 		await RetryAt(taken, now.AddMinutes(2));
 
-		Assert.Null(await _queue.NextDue(now.AddMinutes(2), CancellationToken.None));
+		Assert.Null(await _queue.NextDue(AllTypes, now.AddMinutes(2), CancellationToken.None));
 	}
 
 	[Fact]
@@ -257,12 +258,12 @@ public sealed class SqliteJobQueueTests : IDisposable
 		var artistId = ArtistId.New();
 		var bulk = new Job(JobType.SyncArtistWithDiscography, artistId, JobPriority.Bulk);
 		await _queue.Enqueue(bulk, CancellationToken.None);
-		var taken = (await _queue.TakeNext(NoPauses, now, CancellationToken.None))!;
+		var taken = (await _queue.TakeNext(AllTypes, now, CancellationToken.None))!;
 		await RetryAt(taken, now.AddHours(1));
 
 		await _queue.Enqueue(new Job(JobType.SyncArtistWithDiscography, artistId), CancellationToken.None);
 
-		var again = await _queue.TakeNext(NoPauses, now, CancellationToken.None);
+		var again = await _queue.TakeNext(AllTypes, now, CancellationToken.None);
 		Assert.NotNull(again);
 		Assert.Equal((bulk.Id, JobPriority.Requested, 2), (again.BaseId, again.Priority, again.Attempt));
 	}
@@ -273,17 +274,17 @@ public sealed class SqliteJobQueueTests : IDisposable
 		var now = DateTime.UtcNow;
 		var artistId = ArtistId.New();
 		await _queue.Enqueue(new Job(JobType.SyncArtistWithDiscography, artistId), CancellationToken.None);
-		var taken = (await _queue.TakeNext(NoPauses, now, CancellationToken.None))!;
+		var taken = (await _queue.TakeNext(AllTypes, now, CancellationToken.None))!;
 		await RetryAt(taken, now.AddHours(1));
 
 		await _queue.Enqueue(new Job(JobType.SyncArtistWithDiscography, artistId, JobPriority.Bulk), CancellationToken.None);
 
-		Assert.Null(await _queue.TakeNext(NoPauses, now, CancellationToken.None));
+		Assert.Null(await _queue.TakeNext(AllTypes, now, CancellationToken.None));
 		Assert.Equal(JobPriority.Requested, Assert.Single(Assert.Single(await _queue.GetPending(5, CancellationToken.None)).Next).Priority);
 	}
 
 	[Fact]
-	public async Task A_playlist_job_round_trips_its_playlist_and_lane()
+	public async Task A_playlist_job_round_trips_its_playlist()
 	{
 		var playlist = new Playlist { ExternalId = new YouTubePlaylistId("PLexampleRoadTrip0001"), Name = "Videos" };
 		await _queue.Enqueue(new Job(JobType.SyncPlaylist, playlist), CancellationToken.None);
@@ -291,7 +292,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 		var taken = await TakeNext();
 
 		Assert.NotNull(taken);
-		Assert.Equal(((PlaylistId?)playlist.Id, JobLane.YouTube), (taken.PlaylistId, taken.Lane));
+		Assert.Equal(playlist.Id, taken.PlaylistId);
 	}
 
 	[Fact]
@@ -446,13 +447,42 @@ public sealed class SqliteJobQueueTests : IDisposable
 	}
 
 	[Fact]
-	public async Task WaitForWork_returns_at_once_when_a_job_was_enqueued_and_otherwise_after_the_given_time()
+	public async Task WaitForWork_returns_at_once_when_work_was_added_after_the_count_was_read()
+	{
+		var seen = _queue.WorkAdded;
+		await _queue.Enqueue(new Job(JobType.SyncLibrary), CancellationToken.None);
+
+		await _queue.WaitForWork(seen, TimeSpan.FromMinutes(1), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+	}
+
+	[Fact]
+	public async Task WaitForWork_wakes_everyone_waiting_when_work_is_added()
+	{
+		var seen = _queue.WorkAdded;
+		var first = _queue.WaitForWork(seen, TimeSpan.FromMinutes(1), CancellationToken.None);
+		var second = _queue.WaitForWork(seen, TimeSpan.FromMinutes(1), CancellationToken.None);
+
+		await _queue.Enqueue(new Job(JobType.SyncLibrary), CancellationToken.None);
+
+		await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+	}
+
+	[Fact]
+	public async Task WaitForWork_returns_after_the_given_time_when_no_work_is_added()
 	{
 		await _queue.Enqueue(new Job(JobType.SyncLibrary), CancellationToken.None);
-		await _queue.Enqueue(new Job(JobType.SyncListenHistory), CancellationToken.None);
 
-		await _queue.WaitForWork(TimeSpan.FromMinutes(1), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
-		var waiting = _queue.WaitForWork(TimeSpan.FromMilliseconds(50), CancellationToken.None);
+		await _queue.WaitForWork(_queue.WorkAdded, TimeSpan.FromMilliseconds(50), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+	}
+
+	[Fact]
+	public async Task WaitForWork_wakes_when_another_try_at_failed_work_is_queued()
+	{
+		await _queue.Enqueue(new Job(JobType.SyncLibrary), CancellationToken.None);
+		var taken = (await TakeNext())!;
+		var waiting = _queue.WaitForWork(_queue.WorkAdded, TimeSpan.FromMinutes(1), CancellationToken.None);
+
+		await RetryAt(taken, Later);
 
 		await waiting.WaitAsync(TimeSpan.FromSeconds(5));
 	}
@@ -461,7 +491,7 @@ public sealed class SqliteJobQueueTests : IDisposable
 	public async Task WaitForWork_stops_when_cancelled()
 	{
 		using var cts = new CancellationTokenSource();
-		var waiting = _queue.WaitForWork(TimeSpan.FromMinutes(1), cts.Token);
+		var waiting = _queue.WaitForWork(_queue.WorkAdded, TimeSpan.FromMinutes(1), cts.Token);
 
 		cts.Cancel();
 

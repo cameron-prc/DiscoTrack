@@ -1,3 +1,4 @@
+using DiscoTrack.Catalogue;
 using DiscoTrack.Discography.SyncAlbumWithDiscography;
 using Microsoft.Extensions.Logging;
 
@@ -62,6 +63,7 @@ public class SyncAlbumWithDiscographyJobHandler(ISyncAlbumWithDiscographyService
 			UnableToFindDiscographyAlbumError => "The discography has no matching album",
 			UnableToSaveArtistError saveArtist => $"An artist could not be saved: {saveArtist.Message}",
 			UnableToSaveAlbumError saveAlbum => $"The album could not be saved: {saveAlbum.Message}",
+			CatalogueConflictError conflict => conflict.Message,
 			_ => error.ToString() ?? error.GetType().Name,
 		};
 	}

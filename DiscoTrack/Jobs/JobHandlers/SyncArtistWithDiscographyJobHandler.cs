@@ -1,3 +1,4 @@
+using DiscoTrack.Catalogue;
 using DiscoTrack.Discography.SyncArtistWithDiscography;
 using Microsoft.Extensions.Logging;
 
@@ -59,6 +60,7 @@ public class SyncArtistWithDiscographyJobHandler(ISyncArtistWithDiscographyServi
 			UnableToSyncVariousArtistsError => "The artist is the discography's various artists",
 			UnableToSaveArtistError saveArtist => $"An artist could not be saved: {saveArtist.Message}",
 			UnableToSaveAlbumError saveAlbum => $"An album could not be saved: {saveAlbum.Message}",
+			CatalogueConflictError conflict => conflict.Message,
 			_ => error.ToString() ?? error.GetType().Name,
 		};
 	}

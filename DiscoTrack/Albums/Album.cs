@@ -1,4 +1,5 @@
 using DiscoTrack.Artists;
+using DiscoTrack.Common;
 using DiscoTrack.ExternalIds;
 
 namespace DiscoTrack.Albums;
@@ -36,6 +37,20 @@ public class Album
 	public ExternalId? GetExternalId(Provider provider)
 	{
 		return ExternalIds.FirstOrDefault(id => id.Provider == provider);
+	}
+
+	/// <summary>A hash of what the catalogue stores of the album and who is credited on it. Its tracks are not part of it.</summary>
+	public string Hash()
+	{
+		return Hasher.Hash(
+		[
+			Title,
+			Year.ToString(),
+			IsCompilation.ToString(),
+			Tracked.ToString(),
+			.. ExternalIds.Select(externalId => externalId.Hash()).Order(StringComparer.Ordinal),
+			.. Artists.Select(credit => credit.Hash()).Order(StringComparer.Ordinal),
+		]);
 	}
 
 	public override string ToString()

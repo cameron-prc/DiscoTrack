@@ -173,6 +173,10 @@ public class SyncAlbumWithDiscographyService(IDiscographySource source, IDiscogr
 				await catalogue.SaveArtist(artist, cancellationToken);
 			}
 		}
+		catch (CatalogueConflictException conflict)
+		{
+			return new List<ISyncAlbumWithDiscographyError> { new CatalogueConflictError(conflict.Message) };
+		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
 		{
 			logger.LogWarning(exception, "Failed to save the artists credited on {Album} by discography album {ReleaseGroupId}", syncedAlbum, discographyAlbum.ReleaseGroupId);
@@ -195,6 +199,10 @@ public class SyncAlbumWithDiscographyService(IDiscographySource source, IDiscogr
 			{
 				await catalogue.MergeAlbums(syncedAlbum, absorbedAlbum.Id, syncedTracks, cancellationToken);
 			}
+		}
+		catch (CatalogueConflictException conflict)
+		{
+			return new List<ISyncAlbumWithDiscographyError> { new CatalogueConflictError(conflict.Message) };
 		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
 		{

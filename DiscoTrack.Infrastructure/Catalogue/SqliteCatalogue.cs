@@ -1,18 +1,21 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
 using Dapper;
 using DiscoTrack.Albums;
 using DiscoTrack.Artists;
 using DiscoTrack.Catalogue;
+using DiscoTrack.Common;
 using DiscoTrack.ExternalIds;
 using DiscoTrack.Infrastructure.Catalogue.Dtos;
 using DiscoTrack.Infrastructure.Sqlite;
 using DiscoTrack.Tracks;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DiscoTrack.Infrastructure.Catalogue;
 
-public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
+public class SqliteCatalogue(IOptions<SqliteOptions> options, ILogger<SqliteCatalogue> logger) : ICatalogue
 {
 	// TODO: These need to be moved into stored procs once confirmed
 	private const string SelectArtists = "SELECT Id, Name, Disambiguation, Tracked FROM Artists ORDER BY Name";
@@ -224,6 +227,13 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 
 	private readonly string _connectionString = options.Value.ConnectionString;
 
+	// A hash of each artist, album and album's tracks as this catalogue first read it, or as it last stored it itself.
+	// Reading it again does not change the hash. A save is refused when what is stored no longer matches, which means
+	// something else changed it since and the save would undo that.
+	private readonly ConcurrentDictionary<ArtistId, string> _seenArtists = new();
+	private readonly ConcurrentDictionary<AlbumId, string> _seenAlbums = new();
+	private readonly ConcurrentDictionary<AlbumId, string> _seenTracks = new();
+
 	public async Task<IReadOnlyList<Artist>> GetArtists(CancellationToken ct)
 	{
 		await using var connection = new SqliteConnection(_connectionString);
@@ -233,9 +243,9 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		var externalIds = (await connection.QueryAsync<ArtistExternalIdDto>(SelectArtistExternalIds)).ToLookup();
 		var scans = (await connection.QueryAsync<ArtistScanDto>(SelectArtistScans)).ToLookup();
 
-		return artists
+		return Seen(artists
 			.Select(a => a.ToArtist(externalIds, scans))
-			.ToList();
+			.ToList());
 	}
 
 	public async Task<IReadOnlyList<Album>> GetAlbums(CancellationToken ct)
@@ -251,7 +261,7 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		var artistExternalIds = (await connection.QueryAsync<ArtistExternalIdDto>(SelectArtistExternalIds)).ToLookup();
 		var artistScans = (await connection.QueryAsync<ArtistScanDto>(SelectArtistScans)).ToLookup();
 
-		return rows
+		return Seen(rows
 			.GroupBy(r => r.Album.Id)
 			.Select(g =>
 				g.First().Album.ToAlbum(
@@ -261,7 +271,7 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 					albumExternalIds
 				)
 			)
-			.ToList();
+			.ToList());
 	}
 
 	public async Task<IReadOnlyList<Album>> GetArtistAlbums(ArtistId artistId, CancellationToken ct)
@@ -279,7 +289,7 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		var artistExternalIds = (await connection.QueryAsync<ArtistExternalIdDto>(SelectArtistAlbumCreditExternalIds, parameters)).ToLookup();
 		var artistScans = (await connection.QueryAsync<ArtistScanDto>(SelectArtistAlbumCreditScans, parameters)).ToLookup();
 
-		return rows
+		return Seen(rows
 			.GroupBy(r => r.Album.Id)
 			.Select(g =>
 				g.First().Album.ToAlbum(
@@ -288,7 +298,7 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 					albumExternalIds
 				)
 			)
-			.ToList();
+			.ToList());
 	}
 
 	public async Task<Artist?> GetArtist(ArtistId artistId, CancellationToken ct)
@@ -296,10 +306,17 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		await using var connection = new SqliteConnection(_connectionString);
 		await connection.OpenAsync(ct);
 
+		var artist = await ReadArtist(connection, null, artistId);
+
+		return artist is null ? null : Seen([artist])[0];
+	}
+
+	private static async Task<Artist?> ReadArtist(SqliteConnection connection, DbTransaction? transaction, ArtistId artistId)
+	{
 		var parameters = new { ArtistId = artistId };
-		var artist = await connection.QuerySingleOrDefaultAsync<ArtistDto>(SelectArtist, parameters);
-		var externalIds = (await connection.QueryAsync<ArtistExternalIdDto>(SelectArtistExternalIdsByArtist, parameters)).ToLookup();
-		var scans = (await connection.QueryAsync<ArtistScanDto>(SelectArtistScansByArtist, parameters)).ToLookup();
+		var artist = await connection.QuerySingleOrDefaultAsync<ArtistDto>(SelectArtist, parameters, transaction);
+		var externalIds = (await connection.QueryAsync<ArtistExternalIdDto>(SelectArtistExternalIdsByArtist, parameters, transaction)).ToLookup();
+		var scans = (await connection.QueryAsync<ArtistScanDto>(SelectArtistScansByArtist, parameters, transaction)).ToLookup();
 
 		return artist?.ToArtist(externalIds, scans);
 	}
@@ -309,15 +326,23 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		await using var connection = new SqliteConnection(_connectionString);
 		await connection.OpenAsync(ct);
 
+		var album = await ReadAlbum(connection, null, albumId);
+
+		return album is null ? null : Seen([album])[0];
+	}
+
+	private static async Task<Album?> ReadAlbum(SqliteConnection connection, DbTransaction? transaction, AlbumId albumId)
+	{
 		var parameters = new { AlbumId = albumId };
 		var rows = (await connection.QueryAsync<AlbumDto, AlbumArtistDto?, (AlbumDto Album, AlbumArtistDto? AlbumArtist)>(
 			SelectAlbum,
 			(album, albumArtist) => (album, albumArtist),
 			parameters,
+			transaction,
 			splitOn: "Position")).ToList();
-		var albumExternalIds = (await connection.QueryAsync<AlbumExternalIdDto>(SelectAlbumExternalIdsByAlbum, parameters)).ToLookup();
-		var artistExternalIds = (await connection.QueryAsync<ArtistExternalIdDto>(SelectAlbumCreditExternalIds, parameters)).ToLookup();
-		var artistScans = (await connection.QueryAsync<ArtistScanDto>(SelectAlbumCreditScans, parameters)).ToLookup();
+		var albumExternalIds = (await connection.QueryAsync<AlbumExternalIdDto>(SelectAlbumExternalIdsByAlbum, parameters, transaction)).ToLookup();
+		var artistExternalIds = (await connection.QueryAsync<ArtistExternalIdDto>(SelectAlbumCreditExternalIds, parameters, transaction)).ToLookup();
+		var artistScans = (await connection.QueryAsync<ArtistScanDto>(SelectAlbumCreditScans, parameters, transaction)).ToLookup();
 
 		return rows.FirstOrDefault().Album?.ToAlbum(
 			rows.Where(r => r.AlbumArtist is not null)
@@ -337,9 +362,9 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		var externalIds = (await connection.QueryAsync<ArtistExternalIdDto>(SelectAlbumCreditExternalIds, parameters)).ToLookup();
 		var scans = (await connection.QueryAsync<ArtistScanDto>(SelectAlbumCreditScans, parameters)).ToLookup();
 
-		return artists
+		return Seen(artists
 			.Select(a => a.ToArtist(externalIds, scans))
-			.ToList();
+			.ToList());
 	}
 
 	public async Task<IReadOnlyList<Track>> GetAlbumTracks(AlbumId albumId, CancellationToken ct)
@@ -347,15 +372,26 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		await using var connection = new SqliteConnection(_connectionString);
 		await connection.OpenAsync(ct);
 
+		var tracks = await ReadAlbumTracks(connection, null, albumId);
+
+		_seenTracks.TryAdd(albumId, HashOf(tracks));
+		Seen(tracks.SelectMany(track => track.Artists).Select(credit => credit.Artist).ToList());
+
+		return tracks;
+	}
+
+	private static async Task<IReadOnlyList<Track>> ReadAlbumTracks(SqliteConnection connection, DbTransaction? transaction, AlbumId albumId)
+	{
 		var parameters = new { AlbumId = albumId };
 		var rows = await connection.QueryAsync<TrackDto, TrackArtistDto?, (TrackDto Track, TrackArtistDto? TrackArtist)>(
 			SelectAlbumTracks,
 			(track, trackArtist) => (track, trackArtist),
 			parameters,
+			transaction,
 			splitOn: "CreditPosition");
-		var trackExternalIds = (await connection.QueryAsync<TrackExternalIdDto>(SelectAlbumTrackExternalIds, parameters)).ToLookup();
-		var artistExternalIds = (await connection.QueryAsync<ArtistExternalIdDto>(SelectAlbumTrackCreditExternalIds, parameters)).ToLookup();
-		var artistScans = (await connection.QueryAsync<ArtistScanDto>(SelectAlbumTrackCreditScans, parameters)).ToLookup();
+		var trackExternalIds = (await connection.QueryAsync<TrackExternalIdDto>(SelectAlbumTrackExternalIds, parameters, transaction)).ToLookup();
+		var artistExternalIds = (await connection.QueryAsync<ArtistExternalIdDto>(SelectAlbumTrackCreditExternalIds, parameters, transaction)).ToLookup();
+		var artistScans = (await connection.QueryAsync<ArtistScanDto>(SelectAlbumTrackCreditScans, parameters, transaction)).ToLookup();
 
 		return rows
 			.GroupBy(r => r.Track.Id)
@@ -423,13 +459,16 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		var externalIdDtos = artist.ExternalIds.Select(externalId => externalId.ToDto(artist.Id));
 		var scanDtos = artist.LastScannedAt.Select(scan => scan.ToDto(artist.Id));
 
+		await ThrowIfArtistChangedElsewhere(connection, transaction, artist);
 		await connection.ExecuteAsync(UpsertArtist, artistDto, transaction);
 		await connection.ExecuteAsync(DeleteArtistExternalIds, artistDto, transaction);
 		await connection.ExecuteAsync(InsertArtistExternalId, externalIdDtos, transaction);
 		await connection.ExecuteAsync(DeleteArtistScans, artistDto, transaction);
 		await connection.ExecuteAsync(InsertArtistScan, scanDtos, transaction);
+		var stored = await ReadArtist(connection, transaction, artist.Id);
 
 		await transaction.CommitAsync(ct);
+		_seenArtists[stored!.Id] = stored.Hash();
 	}
 
 	public async Task SaveAlbum(Album album, CancellationToken ct)
@@ -442,13 +481,91 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		var externalIdDtos = album.ExternalIds.Select(externalId => externalId.ToDto(album.Id));
 		var albumArtistDtos = album.Artists.Select(albumArtist => albumArtist.ToDto(album.Id));
 
+		await ThrowIfAlbumChangedElsewhere(connection, transaction, album);
 		await connection.ExecuteAsync(UpsertAlbum, albumDto, transaction);
 		await connection.ExecuteAsync(DeleteAlbumExternalIds, albumDto, transaction);
 		await connection.ExecuteAsync(DeleteAlbumArtists, albumDto, transaction);
 		await connection.ExecuteAsync(InsertAlbumExternalId, externalIdDtos, transaction);
 		await connection.ExecuteAsync(InsertAlbumArtist, albumArtistDtos, transaction);
+		var storedHash = (await ReadAlbum(connection, transaction, album.Id))!.Hash();
 
 		await transaction.CommitAsync(ct);
+		_seenAlbums[album.Id] = storedHash;
+	}
+
+	// The checks run inside the save's transaction, which holds the write lock, so nothing can change what is stored
+	// between the check and the save. Something new is neither stored nor seen; something stored must be as it was seen.
+	private async Task ThrowIfArtistChangedElsewhere(SqliteConnection connection, DbTransaction transaction, Artist artist)
+	{
+		var stored = await ReadArtist(connection, transaction, artist.Id);
+
+		ThrowIfChangedElsewhere(stored?.Hash(), _seenArtists, artist.Id, null, artist);
+	}
+
+	private async Task ThrowIfAlbumChangedElsewhere(SqliteConnection connection, DbTransaction transaction, Album album)
+	{
+		var stored = await ReadAlbum(connection, transaction, album.Id);
+
+		ThrowIfChangedElsewhere(stored?.Hash(), _seenAlbums, album.Id, null, album);
+	}
+
+	// An album whose tracks were never read is taken to have had none
+	private async Task ThrowIfTracksChangedElsewhere(SqliteConnection connection, DbTransaction transaction, AlbumId albumId)
+	{
+		var stored = HashOf(await ReadAlbumTracks(connection, transaction, albumId));
+
+		ThrowIfChangedElsewhere(stored, _seenTracks, albumId, HashOf([]), $"The tracks of album {albumId}");
+	}
+
+	private void ThrowIfChangedElsewhere<TId>(string? storedHash, ConcurrentDictionary<TId, string> seen, TId id, string? unseenHash, object entity)
+		where TId : notnull
+	{
+		var wasSeen = seen.TryGetValue(id, out var seenHash);
+
+		if (storedHash == (seenHash ?? unseenHash))
+		{
+			return;
+		}
+
+		// Whoever was saving has to read it again before trying once more
+		seen.TryRemove(id, out _);
+
+		var reason = storedHash is null
+			? "was removed from the catalogue after it was read"
+			: wasSeen
+				? "was changed by something else after it was read"
+				: "is in the catalogue but was not read before it was saved";
+
+		logger.LogWarning("{Entity} was not saved because it {Reason}", entity, reason);
+
+		throw new CatalogueConflictException($"{entity} {reason}");
+	}
+
+	private static string HashOf(IReadOnlyList<Track> tracks)
+	{
+		return Hasher.Hash(tracks.Select(track => track.Hash()).Order(StringComparer.Ordinal));
+	}
+
+	private IReadOnlyList<Artist> Seen(IReadOnlyList<Artist> artists)
+	{
+		foreach (var artist in artists)
+		{
+			_seenArtists.TryAdd(artist.Id, artist.Hash());
+		}
+
+		return artists;
+	}
+
+	// The artists credited on an album are read whole, so they count as seen too
+	private IReadOnlyList<Album> Seen(IReadOnlyList<Album> albums)
+	{
+		foreach (var album in albums)
+		{
+			_seenAlbums.TryAdd(album.Id, album.Hash());
+			Seen(album.Artists.Select(credit => credit.Artist).ToList());
+		}
+
+		return albums;
 	}
 
 	public async Task SaveAlbumTracks(AlbumId albumId, IReadOnlyList<Track> tracks, CancellationToken ct)
@@ -459,10 +576,13 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		await connection.OpenAsync(ct);
 		await using var transaction = await connection.BeginTransactionAsync(ct);
 
+		await ThrowIfTracksChangedElsewhere(connection, transaction, albumId);
 		await DeleteTracks(connection, transaction, albumId);
 		await InsertTracks(connection, transaction, tracks);
+		var storedHash = HashOf(await ReadAlbumTracks(connection, transaction, albumId));
 
 		await transaction.CommitAsync(ct);
+		_seenTracks[albumId] = storedHash;
 	}
 
 	private static void ThrowIfAnyTrackBelongsToAnotherAlbum(AlbumId albumId, IReadOnlyList<Track> tracks)
@@ -504,6 +624,7 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		var scanDtos = survivor.LastScannedAt.Select(scan => scan.ToDto(survivor.Id));
 		var parameters = new { Survivor = survivor.Id, Absorbed = absorbed };
 
+		await ThrowIfArtistChangedElsewhere(connection, transaction, survivor);
 		await connection.ExecuteAsync(UpsertArtist, artistDto, transaction);
 		await connection.ExecuteAsync(MoveAlbumArtists, parameters, transaction);
 		await connection.ExecuteAsync(DeleteArtistAlbumArtists, parameters, transaction);
@@ -516,8 +637,10 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		await connection.ExecuteAsync(InsertArtistExternalId, externalIdDtos, transaction);
 		await connection.ExecuteAsync(DeleteArtistScans, artistDto, transaction);
 		await connection.ExecuteAsync(InsertArtistScan, scanDtos, transaction);
+		var stored = await ReadArtist(connection, transaction, survivor.Id);
 
 		await transaction.CommitAsync(ct);
+		_seenArtists[stored!.Id] = stored.Hash();
 	}
 
 	public async Task MergeAlbums(Album survivor, AlbumId absorbed, IReadOnlyList<Track> tracks, CancellationToken ct)
@@ -533,6 +656,8 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		var albumArtistDtos = survivor.Artists.Select(albumArtist => albumArtist.ToDto(survivor.Id));
 		var parameters = new { Absorbed = absorbed };
 
+		await ThrowIfAlbumChangedElsewhere(connection, transaction, survivor);
+		await ThrowIfTracksChangedElsewhere(connection, transaction, survivor.Id);
 		await DeleteTracks(connection, transaction, absorbed);
 		await connection.ExecuteAsync(DeleteAlbumExternalIds, new { Id = absorbed }, transaction);
 		await connection.ExecuteAsync(DeleteAlbumArtists, new { Id = absorbed }, transaction);
@@ -544,7 +669,11 @@ public class SqliteCatalogue(IOptions<SqliteOptions> options) : ICatalogue
 		await connection.ExecuteAsync(InsertAlbumArtist, albumArtistDtos, transaction);
 		await DeleteTracks(connection, transaction, survivor.Id);
 		await InsertTracks(connection, transaction, tracks);
+		var storedHash = (await ReadAlbum(connection, transaction, survivor.Id))!.Hash();
+		var storedTracksHash = HashOf(await ReadAlbumTracks(connection, transaction, survivor.Id));
 
 		await transaction.CommitAsync(ct);
+		_seenAlbums[survivor.Id] = storedHash;
+		_seenTracks[survivor.Id] = storedTracksHash;
 	}
 }

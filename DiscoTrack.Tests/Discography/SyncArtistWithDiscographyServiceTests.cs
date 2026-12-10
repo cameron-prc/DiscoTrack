@@ -430,4 +430,23 @@ public class SyncArtistWithDiscographyServiceTests
 
 		Assert.Equal(new UnableToSaveAlbumError("database is locked"), Assert.Single((await Run()).GetLeft));
 	}
+
+	[Fact]
+	public async Task Returns_the_shared_conflict_error_when_the_catalogue_refuses_the_artist_because_something_else_changed_it()
+	{
+		_catalogue.Setup(catalogue => catalogue.SaveArtist(_tool, It.IsAny<CancellationToken>()))
+			.ThrowsAsync(new CatalogueConflictException("Tool was changed by something else after it was read"));
+
+		Assert.Equal(new CatalogueConflictError("Tool was changed by something else after it was read"), Assert.Single((await Run()).GetLeft));
+	}
+
+	[Fact]
+	public async Task Returns_the_shared_conflict_error_when_the_catalogue_refuses_a_new_album()
+	{
+		SetupDiscography(DiscographyUndertow);
+		_catalogue.Setup(catalogue => catalogue.SaveAlbum(It.IsAny<Album>(), It.IsAny<CancellationToken>()))
+			.ThrowsAsync(new CatalogueConflictException("Undertow is in the catalogue but was not read before it was saved"));
+
+		Assert.Equal(new CatalogueConflictError("Undertow is in the catalogue but was not read before it was saved"), Assert.Single((await Run()).GetLeft));
+	}
 }

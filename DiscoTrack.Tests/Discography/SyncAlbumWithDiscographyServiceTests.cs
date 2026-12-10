@@ -780,4 +780,29 @@ public class SyncAlbumWithDiscographyServiceTests
 
 		Assert.Empty(_saves);
 	}
+
+	[Fact]
+	public async Task Returns_the_shared_conflict_error_when_the_catalogue_refuses_the_album_because_something_else_changed_it()
+	{
+		_catalogue.Setup(catalogue => catalogue.SaveAlbum(It.IsAny<Album>(), It.IsAny<CancellationToken>()))
+			.ThrowsAsync(new CatalogueConflictException("Lateralus was changed by something else after it was read"));
+
+		var result = await Sync().Run(_album.Id, CancellationToken.None);
+
+		Assert.Equal(new CatalogueConflictError("Lateralus was changed by something else after it was read"), Assert.Single(result.GetLeft));
+	}
+
+	[Fact]
+	public async Task Returns_the_shared_conflict_error_when_the_catalogue_refuses_a_credited_artist_because_something_else_changed_it()
+	{
+		_resolver.Setup(resolver => resolver.Resolve(_album, It.IsAny<CancellationToken>()))
+			.ReturnsAsync(Discography(DiscographyTool, DiscographyPuscifer));
+		_catalogue.Setup(catalogue => catalogue.SaveArtist(It.IsAny<Artist>(), It.IsAny<CancellationToken>()))
+			.ThrowsAsync(new CatalogueConflictException("Puscifer was changed by something else after it was read"));
+
+		var result = await Sync().Run(_album.Id, CancellationToken.None);
+
+		Assert.Equal(new CatalogueConflictError("Puscifer was changed by something else after it was read"), Assert.Single(result.GetLeft));
+		Assert.Empty(_saves);
+	}
 }

@@ -1,5 +1,6 @@
 using DiscoTrack.Albums;
 using DiscoTrack.Artists;
+using DiscoTrack.Catalogue;
 using DiscoTrack.ExternalIds;
 using DiscoTrack.Infrastructure.Catalogue;
 using DiscoTrack.Infrastructure.Sqlite;
@@ -7,6 +8,7 @@ using DiscoTrack.Infrastructure.Sqlite.Migrations;
 using DiscoTrack.Infrastructure.Tests.Sqlite;
 using DiscoTrack.Tracks;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace DiscoTrack.Infrastructure.Tests.Catalogue;
@@ -19,7 +21,7 @@ public sealed class SqliteCatalogueTests : IDisposable
 	public SqliteCatalogueTests()
 	{
 		Migrator.Migrate(_db.ConnectionString);
-		_catalogue = new SqliteCatalogue(Options.Create(new SqliteOptions { ConnectionString = _db.ConnectionString }));
+		_catalogue = new SqliteCatalogue(Options.Create(new SqliteOptions { ConnectionString = _db.ConnectionString }), NullLogger<SqliteCatalogue>.Instance);
 	}
 
 	public void Dispose()
@@ -815,6 +817,244 @@ public sealed class SqliteCatalogueTests : IDisposable
 			() => _catalogue.SaveAlbumTracks(lateralus.Id, [Track(lateralus, 1, 1, "Schism", TrackCredit(Artist("art-tool", "Tool"), 1))], CancellationToken.None));
 
 		Assert.Equal("The Grudge", Assert.Single(await _catalogue.GetAlbumTracks(lateralus.Id, CancellationToken.None)).Title);
+	}
+
+	[Fact]
+	public async Task SaveArtist_refuses_a_copy_once_something_else_has_changed_the_artist_and_keeps_that_change()
+	{
+		var tool = Artist("art-tool", "Tool");
+		await SaveArtists(tool);
+		var stale = (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!;
+		await ChangeElsewhere(tool.Id, artist => artist.Tracked = true);
+
+		stale.Name = "TOOL";
+
+		var conflict = await Assert.ThrowsAsync<CatalogueConflictException>(() => _catalogue.SaveArtist(stale, CancellationToken.None));
+		Assert.Equal($"TOOL ({tool.Id}) was changed by something else after it was read", conflict.Message);
+		var stored = (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!;
+		Assert.Equal(("Tool", true), (stored.Name, stored.Tracked));
+	}
+
+	[Fact]
+	public async Task SaveArtist_refuses_a_copy_read_before_something_else_changed_the_artist_even_after_reading_the_artist_again()
+	{
+		var tool = Artist("art-tool", "Tool");
+		await SaveArtists(tool);
+		var stale = (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!;
+		await ChangeElsewhere(tool.Id, artist => artist.Tracked = true);
+		await _catalogue.GetArtists(CancellationToken.None);
+		await _catalogue.GetArtist(tool.Id, CancellationToken.None);
+
+		stale.Name = "TOOL";
+
+		await Assert.ThrowsAsync<CatalogueConflictException>(() => _catalogue.SaveArtist(stale, CancellationToken.None));
+		Assert.True((await _catalogue.GetArtist(tool.Id, CancellationToken.None))!.Tracked);
+	}
+
+	[Fact]
+	public async Task SaveArtist_refuses_even_a_fresh_copy_once_something_else_has_changed_the_artist_since_it_was_first_read()
+	{
+		var tool = Artist("art-tool", "Tool");
+		await SaveArtists(tool);
+		await _catalogue.GetArtist(tool.Id, CancellationToken.None);
+		await ChangeElsewhere(tool.Id, artist => artist.Tracked = true);
+		var fresh = (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!;
+
+		fresh.Name = "TOOL";
+
+		await Assert.ThrowsAsync<CatalogueConflictException>(() => _catalogue.SaveArtist(fresh, CancellationToken.None));
+	}
+
+	[Fact]
+	public async Task After_a_refused_save_the_artist_can_be_saved_once_it_has_been_read_again_and_not_before()
+	{
+		var tool = Artist("art-tool", "Tool");
+		await SaveArtists(tool);
+		var stale = (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!;
+		await ChangeElsewhere(tool.Id, artist => artist.Tracked = true);
+		await Assert.ThrowsAsync<CatalogueConflictException>(() => _catalogue.SaveArtist(stale, CancellationToken.None));
+
+		await Assert.ThrowsAsync<CatalogueConflictException>(() => _catalogue.SaveArtist(stale, CancellationToken.None));
+		var fresh = (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!;
+		fresh.Name = "TOOL";
+		await _catalogue.SaveArtist(fresh, CancellationToken.None);
+
+		var stored = (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!;
+		Assert.Equal(("TOOL", true), (stored.Name, stored.Tracked));
+	}
+
+	[Fact]
+	public async Task SaveArtist_lets_through_a_second_copy_after_this_catalogue_stored_the_first()
+	{
+		var tool = Artist("art-tool", "Tool");
+		await SaveArtists(tool);
+		var first = (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!;
+		var second = (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!;
+		first.Tracked = true;
+		await _catalogue.SaveArtist(first, CancellationToken.None);
+
+		second.Name = "TOOL";
+		await _catalogue.SaveArtist(second, CancellationToken.None);
+
+		Assert.Equal("TOOL", (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!.Name);
+	}
+
+	[Fact]
+	public async Task SaveArtist_lets_a_copy_through_when_something_else_stored_the_artist_without_changing_it()
+	{
+		var tool = Artist("art-tool", "Tool");
+		tool.SetLastScannedAt(Provider.MusicBrainzArtist, new DateTimeOffset(2026, 12, 4, 9, 0, 0, 123, TimeSpan.FromHours(13)));
+		await SaveArtists(tool);
+		var copy = (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!;
+		await ChangeElsewhere(tool.Id, _ => { });
+
+		copy.Tracked = true;
+		await _catalogue.SaveArtist(copy, CancellationToken.None);
+
+		Assert.True((await _catalogue.GetArtist(tool.Id, CancellationToken.None))!.Tracked);
+	}
+
+	[Fact]
+	public async Task SaveArtist_refuses_a_copy_of_an_artist_that_has_been_merged_away_and_does_not_bring_it_back()
+	{
+		var tool = Artist("art-tool", "Tool");
+		var namesake = Artist("art-tool-2", "Tool");
+		await SaveArtists(tool, namesake);
+		var stale = (await _catalogue.GetArtist(namesake.Id, CancellationToken.None))!;
+		var elsewhere = OtherCatalogue();
+		await elsewhere.MergeArtists((await elsewhere.GetArtist(tool.Id, CancellationToken.None))!, namesake.Id, CancellationToken.None);
+
+		var conflict = await Assert.ThrowsAsync<CatalogueConflictException>(() => _catalogue.SaveArtist(stale, CancellationToken.None));
+		Assert.Equal($"Tool ({namesake.Id}) was removed from the catalogue after it was read", conflict.Message);
+		Assert.Equal(tool.Id, Assert.Single(await _catalogue.GetArtists(CancellationToken.None)).Id);
+	}
+
+	[Fact]
+	public async Task SaveArtist_refuses_an_artist_that_is_stored_but_that_this_catalogue_never_read()
+	{
+		var tool = Artist("art-tool", "Tool");
+		await SaveArtists(tool);
+
+		var conflict = await Assert.ThrowsAsync<CatalogueConflictException>(() => OtherCatalogue().SaveArtist(tool, CancellationToken.None));
+
+		Assert.Equal($"Tool ({tool.Id}) is in the catalogue but was not read before it was saved", conflict.Message);
+	}
+
+	[Fact]
+	public async Task An_artist_read_only_as_a_credit_on_an_album_or_a_track_can_be_saved()
+	{
+		var tool = Artist("art-tool", "Tool");
+		var album = Album("al-lateralus", "Lateralus", 2001, Credit(tool, 1));
+		await SaveArtists(tool);
+		await SaveAlbums(album);
+		await _catalogue.SaveAlbumTracks(album.Id, [Track(album, 1, 1, "The Grudge", TrackCredit(tool, 1))], CancellationToken.None);
+		var byAlbum = OtherCatalogue();
+		var byTrack = OtherCatalogue();
+
+		var albumCredit = Assert.Single((await byAlbum.GetAlbum(album.Id, CancellationToken.None))!.Artists).Artist;
+		albumCredit.Tracked = true;
+		await byAlbum.SaveArtist(albumCredit, CancellationToken.None);
+		var trackCredit = Assert.Single(Assert.Single(await byTrack.GetAlbumTracks(album.Id, CancellationToken.None)).Artists).Artist;
+		trackCredit.Disambiguation = "US band";
+		await byTrack.SaveArtist(trackCredit, CancellationToken.None);
+
+		var stored = (await _catalogue.GetArtist(tool.Id, CancellationToken.None))!;
+		Assert.Equal((true, "US band"), (stored.Tracked, stored.Disambiguation));
+	}
+
+	[Fact]
+	public async Task SaveAlbum_refuses_a_copy_once_something_else_has_changed_the_album_and_lets_through_this_catalogues_own_change()
+	{
+		var tool = Artist("art-tool", "Tool");
+		var album = Album("al-lateralus", "Lateralus", 2001);
+		await SaveArtists(tool);
+		await SaveAlbums(album);
+		var first = (await _catalogue.GetAlbum(album.Id, CancellationToken.None))!;
+		var second = (await _catalogue.GetAlbum(album.Id, CancellationToken.None))!;
+		first.Tracked = true;
+		await _catalogue.SaveAlbum(first, CancellationToken.None);
+		second.Year = 2002;
+		await _catalogue.SaveAlbum(second, CancellationToken.None);
+		var elsewhere = OtherCatalogue();
+		var theirs = (await elsewhere.GetAlbum(album.Id, CancellationToken.None))!;
+		theirs.Artists = [Credit(tool, 1)];
+		await elsewhere.SaveAlbum(theirs, CancellationToken.None);
+
+		await Assert.ThrowsAsync<CatalogueConflictException>(() => _catalogue.SaveAlbum(second, CancellationToken.None));
+		Assert.Equal(tool.Id, Assert.Single((await _catalogue.GetAlbum(album.Id, CancellationToken.None))!.Artists).Artist.Id);
+	}
+
+	[Fact]
+	public async Task SaveAlbumTracks_refuses_tracks_once_something_else_has_changed_the_albums_tracks()
+	{
+		var album = Album("al-lateralus", "Lateralus", 2001);
+		await SaveAlbums(album);
+		await _catalogue.SaveAlbumTracks(album.Id, [Track(album, 1, 1, "The Grudge")], CancellationToken.None);
+		var tracks = await _catalogue.GetAlbumTracks(album.Id, CancellationToken.None);
+		var elsewhere = OtherCatalogue();
+		var theirs = await elsewhere.GetAlbumTracks(album.Id, CancellationToken.None);
+		theirs[0].AddExternalIds([new SubsonicId("tr-the-grudge")]);
+		await elsewhere.SaveAlbumTracks(album.Id, theirs, CancellationToken.None);
+
+		tracks[0].Title = "The Grudge (remaster)";
+
+		var conflict = await Assert.ThrowsAsync<CatalogueConflictException>(() => _catalogue.SaveAlbumTracks(album.Id, tracks, CancellationToken.None));
+		Assert.Equal($"The tracks of album {album.Id} was changed by something else after it was read", conflict.Message);
+		Assert.Equal([new SubsonicId("tr-the-grudge")], Assert.Single(await _catalogue.GetAlbumTracks(album.Id, CancellationToken.None)).ExternalIds);
+	}
+
+	[Fact]
+	public async Task SaveAlbumTracks_lets_tracks_through_after_this_catalogue_stored_the_albums_tracks_itself()
+	{
+		var album = Album("al-lateralus", "Lateralus", 2001);
+		await SaveAlbums(album);
+		await _catalogue.SaveAlbumTracks(album.Id, [Track(album, 1, 1, "The Grudge")], CancellationToken.None);
+
+		await _catalogue.SaveAlbumTracks(album.Id, [Track(album, 1, 1, "The Grudge"), Track(album, 1, 2, "Eon Blue Apocalypse")], CancellationToken.None);
+
+		Assert.Equal(2, (await _catalogue.GetAlbumTracks(album.Id, CancellationToken.None)).Count);
+	}
+
+	[Fact]
+	public async Task SaveAlbumTracks_refuses_tracks_for_an_album_that_has_tracks_this_catalogue_never_read()
+	{
+		var album = Album("al-lateralus", "Lateralus", 2001);
+		await SaveAlbums(album);
+		await _catalogue.SaveAlbumTracks(album.Id, [Track(album, 1, 1, "The Grudge")], CancellationToken.None);
+
+		await Assert.ThrowsAsync<CatalogueConflictException>(() => OtherCatalogue().SaveAlbumTracks(album.Id, [Track(album, 1, 1, "The Grudge")], CancellationToken.None));
+	}
+
+	[Fact]
+	public async Task MergeAlbums_refuses_a_survivor_once_something_else_has_changed_it()
+	{
+		var album = Album("al-lateralus", "Lateralus", 2001);
+		var duplicate = Album("al-lateralus-2", "Lateralus", 2001);
+		await SaveAlbums(album, duplicate);
+		var stale = (await _catalogue.GetAlbum(album.Id, CancellationToken.None))!;
+		var elsewhere = OtherCatalogue();
+		var theirs = (await elsewhere.GetAlbum(album.Id, CancellationToken.None))!;
+		theirs.Tracked = true;
+		await elsewhere.SaveAlbum(theirs, CancellationToken.None);
+
+		await Assert.ThrowsAsync<CatalogueConflictException>(() => _catalogue.MergeAlbums(stale, duplicate.Id, [], CancellationToken.None));
+		Assert.Equal(2, (await _catalogue.GetAlbums(CancellationToken.None)).Count);
+	}
+
+	// Reads the artist through another catalogue, as another job or the pages would, and stores it with the change
+	private async Task ChangeElsewhere(ArtistId artistId, Action<Artist> change)
+	{
+		var elsewhere = OtherCatalogue();
+		var artist = (await elsewhere.GetArtist(artistId, CancellationToken.None))!;
+
+		change(artist);
+		await elsewhere.SaveArtist(artist, CancellationToken.None);
+	}
+
+	// A catalogue as another job or the pages would hold: it knows nothing of what this one has stored
+	private SqliteCatalogue OtherCatalogue()
+	{
+		return new SqliteCatalogue(Options.Create(new SqliteOptions { ConnectionString = _db.ConnectionString }), NullLogger<SqliteCatalogue>.Instance);
 	}
 
 	private async Task SaveArtists(params Artist[] artists)

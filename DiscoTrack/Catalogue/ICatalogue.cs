@@ -20,8 +20,17 @@ public interface ICatalogue
 
 	/// <summary>The artist holding each of the given ids. An id no artist holds is left out.</summary>
 	Task<IReadOnlyDictionary<ExternalId, ArtistId>> FindArtists(IReadOnlyCollection<ExternalId> artistIds, CancellationToken ct);
+
+	/// <summary>
+	/// Stores the artist. Throws <see cref="CatalogueConflictException"/> when the stored artist is no longer as this catalogue
+	/// first read it or last stored it: something else has changed or removed it, and saving would undo that.
+	/// </summary>
 	Task SaveArtist(Artist artist, CancellationToken ct);
+
+	/// <summary>Stores the album, on the same terms as an artist. Its tracks are stored separately.</summary>
 	Task SaveAlbum(Album album, CancellationToken ct);
+
+	/// <summary>Stores the tracks in place of the album's tracks, on the same terms as an artist.</summary>
 	Task SaveAlbumTracks(AlbumId albumId, IReadOnlyList<Track> tracks, CancellationToken ct);
 	Task MergeArtists(Artist survivor, ArtistId absorbed, CancellationToken ct);
 	Task MergeAlbums(Album survivor, AlbumId absorbed, IReadOnlyList<Track> tracks, CancellationToken ct);

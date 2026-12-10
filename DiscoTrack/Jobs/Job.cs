@@ -1,6 +1,5 @@
 using DiscoTrack.Albums;
 using DiscoTrack.Artists;
-using DiscoTrack.ExternalIds;
 using DiscoTrack.Playlists;
 
 namespace DiscoTrack.Jobs;
@@ -19,7 +18,6 @@ public class Job
 	public int Attempt { get; }
 	public JobStatus Status { get; private set; }
 	public JobType Type { get; }
-	public JobLane Lane { get; }
 	public JobPriority Priority { get; }
 	public AlbumId? AlbumId { get; }
 	public ArtistId? ArtistId { get; }
@@ -50,7 +48,6 @@ public class Job
 		BaseId = Id;
 		Attempt = 1;
 		Type = jobType;
-		Lane = JobLanes.For(jobType);
 		Priority = priority;
 		AlbumId = albumId;
 		Status = JobStatus.Pending;
@@ -67,7 +64,6 @@ public class Job
 	public Job(JobType jobType, Playlist playlist, JobPriority priority = JobPriority.Requested) : this(jobType, priority: priority)
 	{
 		PlaylistId = playlist.Id;
-		Lane = JobLanes.ForPlaylist(playlist.ExternalId.Provider);
 	}
 
 	/// <summary>A job as it was stored.</summary>
@@ -75,7 +71,6 @@ public class Job
 		Guid id,
 		Guid baseId,
 		JobType type,
-		JobLane lane,
 		JobPriority priority,
 		JobStatus status,
 		Guid? targetId,
@@ -90,7 +85,6 @@ public class Job
 		Id = id;
 		BaseId = baseId;
 		Type = type;
-		Lane = lane;
 		Priority = priority;
 		Status = status;
 		Attempt = attempt;
@@ -126,7 +120,7 @@ public class Job
 		var id = Guid.CreateVersion7();
 		var now = DateTime.UtcNow;
 
-		return new Job(id, id, Type, Lane, JobPriority.Requested, JobStatus.Pending, TargetId, 1, null, [], now, now, null, null);
+		return new Job(id, id, Type, JobPriority.Requested, JobStatus.Pending, TargetId, 1, null, [], now, now, null, null);
 	}
 
 	public void MarkAsCompleted()
@@ -156,7 +150,7 @@ public class Job
 			return null;
 		}
 
-		return new Job(Guid.CreateVersion7(), BaseId, Type, Lane, Priority, JobStatus.Pending, TargetId, Attempt + 1, now + JobRetryPolicy.DelayAfter(Attempt), [], ended, ended, null, null);
+		return new Job(Guid.CreateVersion7(), BaseId, Type, Priority, JobStatus.Pending, TargetId, Attempt + 1, now + JobRetryPolicy.DelayAfter(Attempt), [], ended, ended, null, null);
 	}
 
 	/// <summary>Ends a job the app stopped part way through. It counts as an attempt, so work that stops the app is not tried for ever.</summary>
@@ -198,34 +192,6 @@ public enum JobPriority
 
 	/// <summary>Work someone asked for and is waiting on.</summary>
 	Requested = 2
-}
-
-/// <summary>Whose limits a job runs under. When a provider asks for a pause, only the jobs in its lane wait.</summary>
-public enum JobLane
-{
-	Local,
-	MusicBrainz,
-	Spotify,
-	YouTube
-}
-
-public static class JobLanes
-{
-	public static JobLane For(JobType type)
-	{
-		return type switch
-		{
-			JobType.SyncAlbumWithDiscography => JobLane.MusicBrainz,
-			JobType.SyncArtistWithDiscography => JobLane.MusicBrainz,
-			JobType.SyncListenHistory => JobLane.Spotify,
-			_ => JobLane.Local,
-		};
-	}
-
-	public static JobLane ForPlaylist(Provider playlistProvider)
-	{
-		return playlistProvider == Provider.YouTubePlaylist ? JobLane.YouTube : JobLane.Spotify;
-	}
 }
 
 public static class JobRetryPolicy

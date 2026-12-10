@@ -83,12 +83,18 @@ public sealed class JobBackgroundServiceTests : IDisposable
 
 		await service.StartAsync(CancellationToken.None);
 		await Next(_executed.Reader);
-		_time.Advance(TimeSpan.FromHours(1));
-		await queue.Enqueue(new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk), CancellationToken.None);
-		await Next(_executed.Reader);
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+		// The service starts its wait a moment after queuing, so the clock is moved on until the schedule is seen to come due again
+		while (!_executed.Reader.TryRead(out _))
+		{
+			_time.Advance(TimeSpan.FromHours(1));
+			await Task.Delay(TimeSpan.FromMilliseconds(10), timeout.Token);
+		}
+
 		await service.StopAsync(CancellationToken.None);
 
-		Assert.Equal(Now.AddHours(1), (await queue.GetLastScheduledRuns(CancellationToken.None))[JobType.SyncLibrary]);
+		Assert.True((await queue.GetLastScheduledRuns(CancellationToken.None))[JobType.SyncLibrary] > Now);
 	}
 
 	[Fact]
@@ -121,7 +127,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	{
 		var job = new Job(JobType.SyncLibrary);
 		await _queue.Enqueue(job, CancellationToken.None);
-		await _queue.TakeNext([], Now.UtcDateTime, CancellationToken.None);
+		await _queue.TakeNext([JobType.SyncLibrary], Now.UtcDateTime, CancellationToken.None);
 
 		await _service.StartAsync(CancellationToken.None);
 		var stopped = await WaitFor(job, JobStatus.Failed);
@@ -189,21 +195,40 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	}
 
 	[Fact]
-	public async Task A_job_in_a_paused_lane_waits_while_jobs_in_other_lanes_run_and_runs_once_the_pause_ends()
+	public async Task A_job_in_a_paused_lane_waits_while_other_lanes_run_and_runs_once_the_pause_ends()
 	{
-		var paused = new Job(JobType.SyncLibrary);
-		_pauses.Pause(JobLane.Local, Now.AddMinutes(5));
+		var paused = new Job(JobType.SyncListenHistory);
+		_pauses.Pause(JobLane.Spotify, Now.AddMinutes(5));
 		await _service.StartAsync(CancellationToken.None);
 
 		await _queue.Enqueue(paused, CancellationToken.None);
-		await _queue.Enqueue(new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk), CancellationToken.None);
+		await _queue.Enqueue(new Job(JobType.SyncLibrary, priority: JobPriority.Bulk), CancellationToken.None);
 
-		Assert.Equal(JobType.SyncListenHistory, await Next(_otherExecuted.Reader));
+		await Next(_executed.Reader);
 		Assert.Equal(JobStatus.Pending, (await Stored(paused)).Status);
 
 		_time.Advance(TimeSpan.FromMinutes(5));
 		await _queue.Enqueue(new Job(JobType.SyncPlaylists, priority: JobPriority.Bulk), CancellationToken.None);
 		await WaitFor(paused, JobStatus.Completed);
+		await _service.StopAsync(CancellationToken.None);
+	}
+
+	[Fact]
+	public async Task Jobs_in_different_lanes_run_at_the_same_time_and_jobs_in_one_lane_run_one_after_another()
+	{
+		var running = new Job(JobType.SyncLibrary);
+		var sameLane = new Job(JobType.TrimJobHistory);
+		_handlerBlocksUntilCancelled = true;
+		await _service.StartAsync(CancellationToken.None);
+
+		await _queue.Enqueue(running, CancellationToken.None);
+		await Next(_executed.Reader);
+		await _queue.Enqueue(sameLane, CancellationToken.None);
+		await _queue.Enqueue(new Job(JobType.SyncListenHistory), CancellationToken.None);
+
+		Assert.Equal(JobType.SyncListenHistory, await Next(_otherExecuted.Reader));
+		Assert.Equal(JobStatus.Running, (await Stored(running)).Status);
+		Assert.Equal(JobStatus.Pending, (await Stored(sameLane)).Status);
 		await _service.StopAsync(CancellationToken.None);
 	}
 
@@ -285,6 +310,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 			.AddKeyedScoped(JobType.SyncLibrary, (_, _) => MockHandler())
 			.AddKeyedScoped(JobType.SyncListenHistory, (_, _) => MockListenHistoryHandler())
 			.AddKeyedScoped(JobType.SyncPlaylists, (_, _) => Mock.Of<IJobHandler>())
+			.AddKeyedScoped(JobType.TrimJobHistory, (_, _) => Mock.Of<IJobHandler>())
 			.AddScoped<IJobRunner, JobRunner>()
 			.AddSingleton(_scheduler.Object)
 			.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))

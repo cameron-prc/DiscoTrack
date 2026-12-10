@@ -81,8 +81,24 @@ else
 
 	private async Task ToggleTracked()
 	{
-		_artist!.Tracked = !_artist.Tracked;
-		await Catalogue.SaveArtist(_artist, CancellationToken.None);
+		var tracked = !_artist!.Tracked;
+
+		try
+		{
+			_artist.Tracked = tracked;
+			await Catalogue.SaveArtist(_artist, CancellationToken.None);
+		}
+		catch (CatalogueConflictException)
+		{
+			// A job changed the artist while the page was open, so the change is made to the artist as it is now
+			_artist = await Catalogue.GetArtist(_artist.Id, CancellationToken.None);
+
+			if (_artist is not null)
+			{
+				_artist.Tracked = tracked;
+				await Catalogue.SaveArtist(_artist, CancellationToken.None);
+			}
+		}
 	}
 
 	private async Task SyncDiscography()

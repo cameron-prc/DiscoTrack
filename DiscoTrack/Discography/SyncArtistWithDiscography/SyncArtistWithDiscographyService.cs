@@ -95,6 +95,10 @@ public class SyncArtistWithDiscographyService(
 					await catalogue.MergeArtists(artist, absorbedArtist.Id, cancellationToken);
 				}
 			}
+			catch (CatalogueConflictException conflict)
+			{
+				return new List<ISyncArtistWithDiscographyError> { new CatalogueConflictError(conflict.Message) };
+			}
 			catch (Exception exception) when (exception is not OperationCanceledException)
 			{
 				logger.LogWarning(exception, "Failed to save {Artist} after syncing it with discography artist {DiscographyArtistId}", artist, discographyArtist.Id);
@@ -198,6 +202,10 @@ public class SyncArtistWithDiscographyService(
 				await catalogue.SaveArtist(newArtist, cancellationToken);
 			}
 		}
+		catch (CatalogueConflictException conflict)
+		{
+			return new List<ISyncArtistWithDiscographyError> { new CatalogueConflictError(conflict.Message) };
+		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
 		{
 			logger.LogWarning(exception, "Failed to save the artists credited on the discography albums of {Artist}", artist);
@@ -212,6 +220,10 @@ public class SyncArtistWithDiscographyService(
 				await catalogue.SaveAlbum(newAlbum, cancellationToken);
 			}
 		}
+		catch (CatalogueConflictException conflict)
+		{
+			return new List<ISyncArtistWithDiscographyError> { new CatalogueConflictError(conflict.Message) };
+		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
 		{
 			logger.LogWarning(exception, "Failed to save the discography albums of {Artist}", artist);
@@ -224,6 +236,10 @@ public class SyncArtistWithDiscographyService(
 		try
 		{
 			await catalogue.SaveArtist(artist, cancellationToken);
+		}
+		catch (CatalogueConflictException conflict)
+		{
+			return new List<ISyncArtistWithDiscographyError> { new CatalogueConflictError(conflict.Message) };
 		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
 		{

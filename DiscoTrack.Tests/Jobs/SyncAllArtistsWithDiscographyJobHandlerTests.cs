@@ -45,7 +45,7 @@ public class SyncAllArtistsWithDiscographyJobHandlerTests
 		await Handler().Execute(new Job(JobType.SyncAllArtistsWithDiscography), CancellationToken.None);
 
 		Assert.Equal([(ArtistId?)_tool.Id, _puscifer.Id], _enqueued.Select(job => job.ArtistId));
-		Assert.All(_enqueued, job => Assert.Equal((JobType.SyncArtistWithDiscography, JobPriority.Bulk, JobLane.MusicBrainz), (job.Type, job.Priority, job.Lane)));
+		Assert.All(_enqueued, job => Assert.Equal((JobType.SyncArtistWithDiscography, JobPriority.Bulk), (job.Type, job.Priority)));
 	}
 
 	[Fact]

@@ -1,4 +1,5 @@
 using DiscoTrack.Albums;
+using DiscoTrack.Common;
 using DiscoTrack.ExternalIds;
 
 namespace DiscoTrack.Tracks;
@@ -34,6 +35,21 @@ public class Track
 		ExternalIds = ExternalIds
 			.Where(existing => existing.Provider != provider)
 			.ToList();
+	}
+
+	/// <summary>A hash of what the catalogue stores of the track and who is credited on it.</summary>
+	public string Hash()
+	{
+		return Hasher.Hash(
+		[
+			Id.ToString(),
+			Title,
+			DiscNumber.ToString(),
+			Position.ToString(),
+			DurationMs?.ToString(),
+			.. ExternalIds.Select(externalId => externalId.Hash()).Order(StringComparer.Ordinal),
+			.. Artists.Select(credit => credit.Hash()).Order(StringComparer.Ordinal),
+		]);
 	}
 
 	public override string ToString()

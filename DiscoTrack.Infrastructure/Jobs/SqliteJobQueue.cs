@@ -8,15 +8,15 @@ using Microsoft.Extensions.Options;
 
 namespace DiscoTrack.Infrastructure.Jobs;
 
-public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue, IDisposable
+public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue
 {
-	private const string Columns = "Id, BaseId, Type, Lane, Priority, Status, Target, Attempt, NotBefore, Errors, CreatedAt, UpdatedAt, StartedAt, FinishedAt";
+	private const string Columns = "Id, BaseId, Type, Priority, Status, Target, Attempt, NotBefore, Errors, CreatedAt, UpdatedAt, StartedAt, FinishedAt";
 
 	// The same work already pending or running is not queued twice. The job in place takes the higher priority,
 	// and stops waiting when the new request outranks it.
 	private const string InsertJob = $"""
 		INSERT INTO Jobs ({Columns})
-		VALUES (@Id, @BaseId, @Type, @Lane, @Priority, @Status, @Target, @Attempt, @NotBefore, @Errors, @CreatedAt, @UpdatedAt, @StartedAt, @FinishedAt)
+		VALUES (@Id, @BaseId, @Type, @Priority, @Status, @Target, @Attempt, @NotBefore, @Errors, @CreatedAt, @UpdatedAt, @StartedAt, @FinishedAt)
 		ON CONFLICT (Type, Target) WHERE Status IN ('Pending', 'Running') DO UPDATE SET
 			NotBefore = CASE WHEN excluded.Priority > Priority THEN NULL ELSE NotBefore END,
 			Priority = MAX(Priority, excluded.Priority)
@@ -26,7 +26,7 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 	// which may have been raised while it ran.
 	private const string InsertRetry = $"""
 		INSERT INTO Jobs ({Columns})
-		VALUES (@Id, @BaseId, @Type, @Lane, (SELECT Priority FROM Jobs WHERE BaseId = @BaseId AND Attempt = @Attempt - 1),
+		VALUES (@Id, @BaseId, @Type, (SELECT Priority FROM Jobs WHERE BaseId = @BaseId AND Attempt = @Attempt - 1),
 			@Status, @Target, @Attempt, @NotBefore, @Errors, @CreatedAt, @UpdatedAt, @StartedAt, @FinishedAt)
 		""";
 
@@ -34,7 +34,7 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		UPDATE Jobs SET Status = 'Running', StartedAt = @Now, UpdatedAt = @Now
 		WHERE Id = (
 			SELECT Id FROM Jobs
-			WHERE Status = 'Pending' AND (NotBefore IS NULL OR NotBefore <= @Now) AND Lane NOT IN @PausedLanes
+			WHERE Status = 'Pending' AND (NotBefore IS NULL OR NotBefore <= @Now) AND Type IN @Types
 			ORDER BY Priority DESC, CreatedAt, Id
 			LIMIT 1)
 		RETURNING {Columns}
@@ -45,7 +45,7 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		WHERE Id = @Id
 		""";
 
-	private const string SelectNextDue = "SELECT MIN(NotBefore) FROM Jobs WHERE Status = 'Pending' AND NotBefore > @Now";
+	private const string SelectNextDue = "SELECT MIN(NotBefore) FROM Jobs WHERE Status = 'Pending' AND NotBefore > @Now AND Type IN @Types";
 
 	private const string EndedBefore = "Status IN ('Completed', 'Failed') AND FinishedAt < @EndedBefore";
 
@@ -92,9 +92,10 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		""";
 
 	private readonly string _connectionString = options.Value.ConnectionString;
-	// Holds at most one signal: however many jobs arrive while the worker is busy, it looks again once
-	private readonly SemaphoreSlim _work = new(0, 1);
+	// Every lane waits on the same signal, so each one looks again when work is added
 	private readonly Lock _signalLock = new();
+	private long _workAdded;
+	private TaskCompletionSource _nextWork = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
 	public async Task Enqueue(Job job, CancellationToken ct)
 	{
@@ -104,7 +105,7 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		Signal();
 	}
 
-	public async Task<Job?> TakeNext(IReadOnlyCollection<JobLane> pausedLanes, DateTime now, CancellationToken ct)
+	public async Task<Job?> TakeNext(IReadOnlyCollection<JobType> types, DateTime now, CancellationToken ct)
 	{
 		await using var connection = await Open(ct);
 
@@ -114,7 +115,7 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 
 		var row = await connection.QuerySingleOrDefaultAsync<JobRow>(
 			TakeNextJob,
-			new { Now = Format(now), PausedLanes = pausedLanes.Select(lane => lane.ToString()).ToList() },
+			new { Now = Format(now), Types = Names(types) },
 			transaction);
 
 		await transaction.CommitAsync(ct);
@@ -143,18 +144,47 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		}
 	}
 
-	public async Task<DateTime?> NextDue(DateTime now, CancellationToken ct)
+	public async Task<DateTime?> NextDue(IReadOnlyCollection<JobType> types, DateTime now, CancellationToken ct)
 	{
 		await using var connection = await Open(ct);
 
-		var next = await connection.ExecuteScalarAsync<string?>(SelectNextDue, new { Now = Format(now) });
+		var next = await connection.ExecuteScalarAsync<string?>(SelectNextDue, new { Now = Format(now), Types = Names(types) });
 
 		return next is null ? null : Parse(next);
 	}
 
-	public async Task WaitForWork(TimeSpan atMost, CancellationToken ct)
+	public long WorkAdded
 	{
-		await _work.WaitAsync(atMost > TimeSpan.Zero ? atMost : TimeSpan.Zero, ct);
+		get
+		{
+			lock (_signalLock)
+			{
+				return _workAdded;
+			}
+		}
+	}
+
+	public async Task WaitForWork(long workAddedSeen, TimeSpan atMost, CancellationToken ct)
+	{
+		Task workAdded;
+
+		lock (_signalLock)
+		{
+			if (_workAdded != workAddedSeen)
+			{
+				return;
+			}
+
+			workAdded = _nextWork.Task;
+		}
+
+		try
+		{
+			await workAdded.WaitAsync(atMost > TimeSpan.Zero ? atMost : TimeSpan.Zero, ct);
+		}
+		catch (TimeoutException)
+		{
+		}
 	}
 
 	public async Task<int> RemoveEndedBefore(DateTime endedBefore, CancellationToken ct)
@@ -229,18 +259,21 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 
 	private void Signal()
 	{
+		TaskCompletionSource added;
+
 		lock (_signalLock)
 		{
-			if (_work.CurrentCount == 0)
-			{
-				_work.Release();
-			}
+			_workAdded++;
+			added = _nextWork;
+			_nextWork = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		}
+
+		added.SetResult();
 	}
 
-	public void Dispose()
+	private static List<string> Names(IReadOnlyCollection<JobType> types)
 	{
-		_work.Dispose();
+		return types.Select(type => type.ToString()).ToList();
 	}
 
 	private async Task<SqliteConnection> Open(CancellationToken ct)
@@ -281,7 +314,6 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 			Id = job.Id.ToString(),
 			BaseId = job.BaseId.ToString(),
 			Type = job.Type.ToString(),
-			Lane = job.Lane.ToString(),
 			Priority = (int)job.Priority,
 			Status = job.Status.ToString(),
 			Target = job.TargetId?.ToString() ?? "",
@@ -301,7 +333,6 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 			Guid.Parse(row.Id),
 			Guid.Parse(row.BaseId),
 			Enum.Parse<JobType>(row.Type),
-			Enum.Parse<JobLane>(row.Lane),
 			(JobPriority)row.Priority,
 			Enum.Parse<JobStatus>(row.Status),
 			row.Target.Length == 0 ? null : Guid.Parse(row.Target),
@@ -342,7 +373,6 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		public string Id { get; init; } = "";
 		public string BaseId { get; init; } = "";
 		public string Type { get; init; } = "";
-		public string Lane { get; init; } = "";
 		public int Priority { get; init; }
 		public string Status { get; init; } = "";
 		public string Target { get; init; } = "";

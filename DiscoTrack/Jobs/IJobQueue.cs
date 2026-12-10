@@ -9,19 +9,25 @@ public interface IJobQueue
 	Task Enqueue(Job job, CancellationToken ct);
 
 	/// <summary>
-	/// Takes the pending job to run next and marks it running: the highest priority, then the oldest,
-	/// leaving out jobs in a paused lane and jobs whose wait is not over. Null when there is none.
+	/// Takes the pending job of the given types to run next and marks it running: the highest priority, then the oldest,
+	/// leaving out jobs whose wait is not over. Null when there is none.
 	/// </summary>
-	Task<Job?> TakeNext(IReadOnlyCollection<JobLane> pausedLanes, DateTime now, CancellationToken ct);
+	Task<Job?> TakeNext(IReadOnlyCollection<JobType> types, DateTime now, CancellationToken ct);
 
 	/// <summary>Stores how the job ended and, when the work is to be tried again, queues the job that tries it.</summary>
 	Task Save(Job job, Job? retry, CancellationToken ct);
 
-	/// <summary>The soonest time after now that a pending job's wait is over.</summary>
-	Task<DateTime?> NextDue(DateTime now, CancellationToken ct);
+	/// <summary>The soonest time after now that the wait of a pending job of the given types is over.</summary>
+	Task<DateTime?> NextDue(IReadOnlyCollection<JobType> types, DateTime now, CancellationToken ct);
 
-	/// <summary>Returns when a job is enqueued, or once the given time has passed.</summary>
-	Task WaitForWork(TimeSpan atMost, CancellationToken ct);
+	/// <summary>How many times work has been added. Read before looking for work, then handed to <see cref="WaitForWork"/>.</summary>
+	long WorkAdded { get; }
+
+	/// <summary>
+	/// Returns once work has been added since the count was read, or the given time has passed.
+	/// Work added between the count being read and this call is not missed.
+	/// </summary>
+	Task WaitForWork(long workAddedSeen, TimeSpan atMost, CancellationToken ct);
 
 	/// <summary>Removes the completed and failed jobs that ended before the time. Returns how many jobs went.</summary>
 	Task<int> RemoveEndedBefore(DateTime endedBefore, CancellationToken ct);

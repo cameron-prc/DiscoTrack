@@ -1,4 +1,5 @@
 using DiscoTrack.Artists;
+using DiscoTrack.Catalogue;
 using DiscoTrack.Common;
 using DiscoTrack.Discography.SyncArtistWithDiscography;
 using DiscoTrack.Jobs;
@@ -59,5 +60,17 @@ public class SyncArtistWithDiscographyJobHandlerTests
 	public async Task Fails_the_job_for_good_when_it_has_no_artist_id()
 	{
 		await Assert.ThrowsAsync<JobFailedException>(() => Handler().Execute(new Job(JobType.SyncArtistWithDiscography), CancellationToken.None));
+	}
+
+	[Fact]
+	public async Task Asks_for_the_job_to_run_again_with_the_catalogues_reason_when_something_else_changed_what_was_being_saved()
+	{
+		_sync.Setup(sync => sync.Run(_artistId, It.IsAny<CancellationToken>()))
+			.ReturnsAsync(Either<IList<ISyncArtistWithDiscographyError>, SyncArtistWithDiscographyResponse>.Left(
+				[new CatalogueConflictError("Tool was changed by something else after it was read")]));
+
+		var exception = await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(new Job(JobType.SyncArtistWithDiscography, _artistId), CancellationToken.None));
+
+		Assert.Equal(["Tool was changed by something else after it was read"], exception.Errors);
 	}
 }

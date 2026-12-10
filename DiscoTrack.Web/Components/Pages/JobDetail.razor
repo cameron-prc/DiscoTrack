@@ -22,7 +22,6 @@ else
 	<ul>
 		<li>status: @Status(_job)</li>
 		<li>priority: @_job.Priority</li>
-		<li>lane: @_job.Lane</li>
 		<li>attempt: @_job.Attempt of @JobRetryPolicy.MaxAttempts</li>
 		<li>queued: @Local(_job.CreatedAt)</li>
 		<li>last changed: @Local(_job.UpdatedAt)</li>
