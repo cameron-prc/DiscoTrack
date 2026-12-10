@@ -67,7 +67,7 @@ else
 				<tr>
 					<td><JobTarget Job="job" /></td>
 					<td>@job.Priority</td>
-					<td>@(job.Attempts + 1) of @JobRetryPolicy.MaxAttempts</td>
+					<td>@job.Attempts of @JobRetryPolicy.MaxAttempts</td>
 					<td>@(job.StartedAt is { } startedAt ? Local(startedAt) : "")</td>
 					<td><a href="/jobs/@job.Id">details</a></td>
 				</tr>

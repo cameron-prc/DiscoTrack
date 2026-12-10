@@ -34,7 +34,7 @@ public class SyncListenHistoryJobHandlerTests
 		IReadOnlyList<Play> added = [new Play { PlayedAt = DateTimeOffset.UnixEpoch, Track = new ProviderTrack { Id = new SpotifyTrackId("trk-1"), Title = "Genesis" } }];
 		_service.Setup(service => service.Run(cts.Token)).ReturnsAsync(new SyncListenHistoryResponse(FetchedPlays: 3, AddedPlays: added, After: null));
 
-		await Handler().Execute(cts.Token);
+		await Handler().Execute(new Job(JobType.SyncListenHistory), cts.Token);
 
 		_resolvePlays.Verify(resolve => resolve.Run(It.Is<IReadOnlyList<ProviderTrack>>(tracks => tracks.SequenceEqual(added.Select(play => play.Track))), cts.Token), Times.Once);
 	}
@@ -46,7 +46,7 @@ public class SyncListenHistoryJobHandlerTests
 		_resolvePlays.Setup(resolve => resolve.Run(It.IsAny<IReadOnlyList<ProviderTrack>>(), It.IsAny<CancellationToken>()))
 			.ReturnsAsync(new List<IResolveProviderTracksError> { new UnableToReadCatalogueError("database is locked") });
 
-		await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(CancellationToken.None));
+		await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(new Job(JobType.SyncListenHistory), CancellationToken.None));
 	}
 
 	[Fact]
@@ -55,7 +55,7 @@ public class SyncListenHistoryJobHandlerTests
 		_service.Setup(service => service.Run(It.IsAny<CancellationToken>()))
 			.ReturnsAsync(new List<ISyncListenHistoryError> { new UnableToReadListenHistorySourceError("Spotify is not connected.") });
 
-		await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(CancellationToken.None));
+		await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(new Job(JobType.SyncListenHistory), CancellationToken.None));
 
 		_resolvePlays.Verify(resolve => resolve.Run(It.IsAny<IReadOnlyList<ProviderTrack>>(), It.IsAny<CancellationToken>()), Times.Never);
 	}
@@ -67,7 +67,7 @@ public class SyncListenHistoryJobHandlerTests
 		_service.Setup(service => service.Run(cts.Token))
 			.ReturnsAsync(new SyncListenHistoryResponse(FetchedPlays: 3, AddedPlays: [], After: null));
 
-		await Handler().Execute(cts.Token);
+		await Handler().Execute(new Job(JobType.SyncListenHistory), cts.Token);
 
 		_service.Verify(service => service.Run(cts.Token), Times.Once);
 	}
@@ -78,7 +78,7 @@ public class SyncListenHistoryJobHandlerTests
 		_service.Setup(service => service.Run(It.IsAny<CancellationToken>()))
 			.ReturnsAsync(new List<ISyncListenHistoryError> { new UnableToReadListenHistorySourceError("Spotify is not connected.") });
 
-		var exception = await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(CancellationToken.None));
+		var exception = await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(new Job(JobType.SyncListenHistory), CancellationToken.None));
 
 		Assert.Equal("Listen history sync failed with 1 errors", exception.Message);
 		Assert.Equal(["Plays could not be read from the provider: Spotify is not connected."], exception.Errors);

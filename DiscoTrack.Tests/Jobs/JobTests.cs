@@ -7,6 +7,14 @@ namespace DiscoTrack.Tests.Jobs;
 
 public class JobTests
 {
+	private static readonly DateTime Now = new(2026, 12, 4, 9, 0, 0, DateTimeKind.Utc);
+
+	// A job as the queue hands it out: running, with the attempt counted
+	private static Job Running(int attempts = 1, string? lastError = null)
+	{
+		return new Job(Guid.CreateVersion7(), JobType.SyncLibrary, JobLane.Local, JobPriority.Requested, JobStatus.Running, null, attempts, null, lastError, Now, Now, Now, null);
+	}
+
 	[Fact]
 	public void A_new_job_is_pending_with_no_start_or_finish()
 	{
@@ -80,39 +88,62 @@ public class JobTests
 	}
 
 	[Fact]
-	public void Starting_counts_an_attempt_and_stops_the_job_waiting()
+	public void A_failure_that_may_pass_puts_the_job_back_until_its_wait_is_over_with_the_reason_it_failed()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		job.MarkAsStarted();
-		job.MarkForRetry(DateTime.UtcNow.AddMinutes(1), "not connected");
+		var job = Running();
 
-		job.MarkAsStarted();
+		var outcome = job.Fail(["not connected"], mayPass: true, Now);
 
-		Assert.Equal(JobStatus.Running, job.Status);
-		Assert.Equal(2, job.Attempts);
-		Assert.Null(job.NotBefore);
+		Assert.Equal(JobAttemptOutcome.WillRetry, outcome);
+		Assert.Equal(JobStatus.Pending, job.Status);
+		Assert.Equal(Now + JobRetryPolicy.DelayAfter(1), job.NotBefore);
+		Assert.Equal("not connected", job.LastError);
+		Assert.Equal(1, job.Attempts);
+		Assert.Null(job.FinishedAt);
 	}
 
 	[Fact]
-	public void A_job_marked_for_retry_is_pending_until_the_given_time_with_the_reason_it_failed()
+	public void The_wait_grows_with_each_failed_attempt()
 	{
-		var notBefore = DateTime.UtcNow.AddMinutes(2);
-		var job = new Job(JobType.SyncLibrary);
-		job.MarkAsStarted();
+		var first = Running(attempts: 1);
+		var second = Running(attempts: 2);
 
-		job.MarkForRetry(notBefore, "not connected");
+		first.Fail(["not connected"], mayPass: true, Now);
+		second.Fail(["not connected"], mayPass: true, Now);
 
-		Assert.Equal(JobStatus.Pending, job.Status);
-		Assert.Equal(notBefore, job.NotBefore);
-		Assert.Equal("not connected", job.LastError);
-		Assert.Equal(1, job.Attempts);
+		Assert.True(second.NotBefore > first.NotBefore);
+	}
+
+	[Fact]
+	public void A_failure_that_may_pass_fails_the_job_once_its_attempts_have_run_out()
+	{
+		var job = Running(attempts: JobRetryPolicy.MaxAttempts);
+
+		var outcome = job.Fail(["not connected"], mayPass: true, Now);
+
+		Assert.Equal(JobAttemptOutcome.Failed, outcome);
+		Assert.Equal(JobStatus.Failed, job.Status);
+		Assert.Null(job.NotBefore);
+		Assert.NotNull(job.FinishedAt);
+	}
+
+	[Fact]
+	public void A_failure_that_will_not_pass_fails_the_job_at_once_with_every_error()
+	{
+		var job = Running();
+
+		var outcome = job.Fail(["The artist is not in the catalogue", "An album could not be saved"], mayPass: false, Now);
+
+		Assert.Equal(JobAttemptOutcome.Failed, outcome);
+		Assert.Equal(JobStatus.Failed, job.Status);
+		Assert.Equal("The artist is not in the catalogue; An album could not be saved", job.LastError);
+		Assert.Null(job.NotBefore);
 	}
 
 	[Fact]
 	public void An_interrupted_job_is_pending_again_as_if_it_had_not_started()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		job.MarkAsStarted();
+		var job = Running();
 
 		job.MarkAsInterrupted();
 
@@ -123,10 +154,7 @@ public class JobTests
 	[Fact]
 	public void Completing_clears_the_error_from_an_earlier_attempt()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		job.MarkAsStarted();
-		job.MarkForRetry(DateTime.UtcNow, "not connected");
-		job.MarkAsStarted();
+		var job = Running(attempts: 2, lastError: "not connected");
 
 		job.MarkAsCompleted();
 
@@ -153,9 +181,8 @@ public class JobTests
 	public void Fresh_gives_the_same_work_as_a_new_requested_job_and_leaves_the_job_as_it_was()
 	{
 		var playlist = new Playlist { ExternalId = new YouTubePlaylistId("PLexampleRoadTrip0001"), Name = "Videos" };
-		var failed = new Job(JobType.SyncPlaylist, playlist, JobPriority.Bulk);
-		failed.MarkAsStarted();
-		failed.MarkAsFailed("YouTube is not connected");
+		var failed = new Job(Guid.CreateVersion7(), JobType.SyncPlaylist, JobLane.YouTube, JobPriority.Bulk, JobStatus.Running, playlist.Id.Value, 1, null, null, Now, Now, Now, null);
+		failed.Fail(["YouTube is not connected"], mayPass: false, Now);
 
 		var fresh = failed.Fresh();
 

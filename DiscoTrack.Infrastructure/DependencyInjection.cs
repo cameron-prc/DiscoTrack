@@ -183,22 +183,10 @@ public static class DependencyInjection
 	public static IServiceCollection AddSqliteJobQueue(this IServiceCollection services)
 	{
 		services.AddSingleton<IJobQueue, SqliteJobQueue>();
-		services.AddSingleton<IJobAttempts, SqliteJobAttempts>();
 		return services;
 	}
 
-	/// <summary>Queues jobs on the intervals in configuration. Jobs are registered separately, with AddJobs.</summary>
-	public static IServiceCollection AddJobSchedules(this IServiceCollection services, IConfiguration configuration)
-	{
-		var settings = configuration.GetSection(JobScheduleSettings.Section).Get<JobScheduleSettings>() ?? new JobScheduleSettings();
-
-		services.Replace(ServiceDescriptor.Singleton(settings));
-		services.TryAddSingleton(TimeProvider.System);
-		services.AddHostedService<JobSchedulerBackgroundService>();
-		return services;
-	}
-
-	/// <summary>Runs the queued jobs, within the limits in configuration.</summary>
+	/// <summary>Queues the scheduled jobs and runs what is queued, as set in configuration. Jobs are registered separately, with AddJobs.</summary>
 	public static IServiceCollection AddJobBackgroundService(this IServiceCollection services, IConfiguration configuration)
 	{
 		var settings = configuration.GetSection(JobSettings.Section).Get<JobSettings>() ?? new JobSettings();

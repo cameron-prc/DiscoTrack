@@ -27,7 +27,7 @@ public class SyncAlbumWithDiscographyJobHandlerTests
 		_sync.Setup(sync => sync.Run(_albumId, cts.Token))
 			.ReturnsAsync(new SyncAlbumWithDiscographyResponse(album, [], [], [], [], null));
 
-		await Handler().Execute(_albumId, cts.Token);
+		await Handler().Execute(new Job(JobType.SyncAlbumWithDiscography, _albumId), cts.Token);
 
 		_sync.Verify(sync => sync.Run(_albumId, cts.Token), Times.Once);
 		VerifyLogged(LogLevel.Information, Times.Once());
@@ -41,7 +41,7 @@ public class SyncAlbumWithDiscographyJobHandlerTests
 			.ReturnsAsync(Either<IList<ISyncAlbumWithDiscographyError>, SyncAlbumWithDiscographyResponse>.Left(
 				[new UnableToSaveArtistError("database is locked"), new UnableToFindDiscographyAlbumError()]));
 
-		await Assert.ThrowsAsync<JobFailedException>(() => Handler().Execute(_albumId, CancellationToken.None));
+		await Assert.ThrowsAsync<JobFailedException>(() => Handler().Execute(new Job(JobType.SyncAlbumWithDiscography, _albumId), CancellationToken.None));
 
 		VerifyLogged(LogLevel.Error, Times.Exactly(2));
 		VerifyLogged(LogLevel.Information, Times.Never());
@@ -52,5 +52,11 @@ public class SyncAlbumWithDiscographyJobHandlerTests
 		_logger.Verify(
 			logger => logger.Log(level, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(), It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
 			times);
+	}
+
+	[Fact]
+	public async Task Fails_the_job_for_good_when_it_has_no_album_id()
+	{
+		await Assert.ThrowsAsync<JobFailedException>(() => Handler().Execute(new Job(JobType.SyncAlbumWithDiscography), CancellationToken.None));
 	}
 }

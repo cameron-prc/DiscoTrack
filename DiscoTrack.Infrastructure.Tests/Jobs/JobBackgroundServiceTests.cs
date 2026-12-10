@@ -22,8 +22,9 @@ public sealed class JobBackgroundServiceTests : IDisposable
 
 	private readonly TestDatabase _db = new();
 	private readonly FakeTimeProvider _time = new(Now);
-	private readonly Channel<ISyncLibraryHandler> _executed = Channel.CreateUnbounded<ISyncLibraryHandler>();
+	private readonly Channel<IJobHandler> _executed = Channel.CreateUnbounded<IJobHandler>();
 	private readonly Channel<JobType> _otherExecuted = Channel.CreateUnbounded<JobType>();
+	private readonly Mock<IJobScheduler> _scheduler = new();
 	private readonly ServiceProvider _provider;
 	private readonly IJobQueue _queue;
 	private readonly ILanePauses _pauses;
@@ -58,6 +59,36 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		var settings = _provider.GetRequiredService<JobSettings>();
 
 		Assert.Equal((TimeSpan.FromMinutes(45), TimeSpan.FromDays(7)), (settings.TimeLimit, settings.KeepHistoryFor));
+		Assert.Equal(TimeSpan.FromDays(14), settings.ArtistDiscographyMaxAge);
+	}
+
+	[Fact]
+	public void AddJobBackgroundService_adds_the_schedules_in_configuration_to_the_default_ones()
+	{
+		var settings = _provider.GetRequiredService<JobSettings>();
+
+		Assert.Equal(TimeSpan.FromHours(12), settings.Schedules[JobType.SyncPlaylists]);
+		Assert.Equal(TimeSpan.FromDays(1), settings.Schedules[JobType.SyncLibrary]);
+		Assert.Equal(TimeSpan.FromHours(1), settings.Schedules[JobType.SyncListenHistory]);
+	}
+
+	[Fact]
+	public async Task Queues_scheduled_work_that_is_due_and_again_once_its_interval_has_passed()
+	{
+		using var provider = BuildProvider(services => services
+			.AddSingleton(new JobSettings { Schedules = new() { [JobType.SyncLibrary] = TimeSpan.FromHours(1) } })
+			.AddSingleton<IJobScheduler, JobScheduler>());
+		var queue = provider.GetRequiredService<IJobQueue>();
+		var service = provider.GetRequiredService<IHostedService>();
+
+		await service.StartAsync(CancellationToken.None);
+		await Next(_executed.Reader);
+		_time.Advance(TimeSpan.FromHours(1));
+		await queue.Enqueue(new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk), CancellationToken.None);
+		await Next(_executed.Reader);
+		await service.StopAsync(CancellationToken.None);
+
+		Assert.Equal(Now.AddHours(1), (await queue.GetLastScheduledRuns(CancellationToken.None))[JobType.SyncLibrary]);
 	}
 
 	[Fact]
@@ -172,24 +203,19 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	}
 
 	[Fact]
-	public async Task A_runner_that_throws_fails_the_job_and_does_not_stop_the_service()
+	public async Task A_runner_that_throws_does_not_stop_the_service_which_carries_on_after_a_wait()
 	{
 		var failing = new Job(JobType.SyncLibrary);
 		var next = new Job(JobType.SyncListenHistory);
 		var started = Channel.CreateUnbounded<Guid>();
 		var runner = new Mock<IJobRunner>();
 		runner
-			.Setup(r => r.Start(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
+			.Setup(r => r.Run(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
 			.Returns((Job job, CancellationToken _) =>
 			{
 				started.Writer.TryWrite(job.Id);
-				if (job.Id == failing.Id)
-				{
-					throw new InvalidOperationException("boom");
-				}
-				job.MarkAsStarted();
-				job.MarkAsCompleted();
-				return Task.CompletedTask;
+
+				return job.Id == failing.Id ? throw new InvalidOperationException("boom") : Task.CompletedTask;
 			});
 		using var provider = BuildProvider(services => services.AddSingleton(runner.Object));
 		var queue = provider.GetRequiredService<IJobQueue>();
@@ -200,10 +226,18 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		await service.StartAsync(CancellationToken.None);
 
 		Assert.Equal(failing.Id, await Next(started.Reader));
-		Assert.Equal(next.Id, await Next(started.Reader));
-		await WaitFor(next, JobStatus.Completed);
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+		Guid startedNext;
+
+		// The service starts its wait a moment after the runner throws, so the clock is moved on until the wait is seen to end
+		while (!started.Reader.TryRead(out startedNext))
+		{
+			_time.Advance(TimeSpan.FromSeconds(10));
+			await Task.Delay(TimeSpan.FromMilliseconds(10), timeout.Token);
+		}
+
 		await service.StopAsync(CancellationToken.None);
-		Assert.Equal((JobStatus.Failed, "boom"), ((await Stored(failing)).Status, (await Stored(failing)).LastError));
+		Assert.Equal(next.Id, startedNext);
 		var executeTask = Assert.IsType<JobBackgroundService>(service).ExecuteTask;
 		Assert.NotNull(executeTask);
 		Assert.False(executeTask.IsFaulted);
@@ -242,15 +276,11 @@ public sealed class JobBackgroundServiceTests : IDisposable
 			.AddSingleton(Options.Create(new SqliteOptions { ConnectionString = _db.ConnectionString }))
 			.AddSingleton<TimeProvider>(_time)
 			.AddSqliteJobQueue()
-			.AddScoped(_ => MockHandler())
-			.AddScoped(_ => Mock.Of<ISyncAlbumWithDiscographyJobHandler>())
-			.AddScoped(_ => Mock.Of<ISyncArtistWithDiscographyJobHandler>())
-			.AddScoped(_ => Mock.Of<ISyncAllArtistsWithDiscographyJobHandler>())
-			.AddScoped(_ => MockListenHistoryHandler())
-			.AddScoped(_ => Mock.Of<ISyncPlaylistsJobHandler>())
-			.AddScoped(_ => Mock.Of<ISyncPlaylistJobHandler>())
-			.AddScoped(_ => Mock.Of<ITrimJobHistoryJobHandler>())
+			.AddKeyedScoped(JobType.SyncLibrary, (_, _) => MockHandler())
+			.AddKeyedScoped(JobType.SyncListenHistory, (_, _) => MockListenHistoryHandler())
+			.AddKeyedScoped(JobType.SyncPlaylists, (_, _) => Mock.Of<IJobHandler>())
 			.AddScoped<IJobRunner, JobRunner>()
+			.AddSingleton(_scheduler.Object)
 			.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
 			.AddJobBackgroundService(Configuration());
 		configure?.Invoke(services);
@@ -264,30 +294,33 @@ public sealed class JobBackgroundServiceTests : IDisposable
 			{
 				["Jobs:TimeLimit"] = "00:45:00",
 				["Jobs:KeepHistoryFor"] = "7.00:00:00",
+				["Jobs:ArtistDiscographyMaxAge"] = "14.00:00:00",
+				["Jobs:Schedules:SyncPlaylists"] = "12:00:00",
+				["Jobs:Schedules:SyncLibrary"] = "1.00:00:00",
 			})
 			.Build();
 	}
 
-	private ISyncLibraryHandler MockHandler()
+	private IJobHandler MockHandler()
 	{
-		var handler = new Mock<ISyncLibraryHandler>();
+		var handler = new Mock<IJobHandler>();
 		handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.Returns((CancellationToken ct) => Execute(handler.Object, ct));
+			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
+			.Returns((Job _, CancellationToken ct) => Execute(handler.Object, ct));
 		return handler.Object;
 	}
 
-	private ISyncListenHistoryJobHandler MockListenHistoryHandler()
+	private IJobHandler MockListenHistoryHandler()
 	{
-		var handler = new Mock<ISyncListenHistoryJobHandler>();
+		var handler = new Mock<IJobHandler>();
 		handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
+			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
 			.Callback(() => _otherExecuted.Writer.TryWrite(JobType.SyncListenHistory))
 			.Returns(Task.CompletedTask);
 		return handler.Object;
 	}
 
-	private Task Execute(ISyncLibraryHandler handler, CancellationToken ct)
+	private Task Execute(IJobHandler handler, CancellationToken ct)
 	{
 		_executed.Writer.TryWrite(handler);
 		if (_handlerThrows is not null)

@@ -12,9 +12,9 @@ public class JobSchedulerTests
 	private readonly Mock<TimeProvider> _time = new();
 	private readonly Dictionary<JobType, DateTimeOffset> _lastRuns = [];
 	private readonly List<Job> _enqueued = [];
-	private readonly JobScheduleSettings _settings = new()
+	private readonly JobSettings _settings = new()
 	{
-		Every = new()
+		Schedules = new()
 		{
 			[JobType.SyncListenHistory] = TimeSpan.FromHours(1),
 			[JobType.SyncPlaylists] = TimeSpan.FromHours(6),
@@ -60,7 +60,7 @@ public class JobSchedulerTests
 	[Fact]
 	public async Task GetSchedules_lists_the_job_history_trim_when_it_is_on()
 	{
-		_settings.Every[JobType.TrimJobHistory] = TimeSpan.FromDays(1);
+		_settings.Schedules[JobType.TrimJobHistory] = TimeSpan.FromDays(1);
 
 		var schedules = await JobScheduler().GetSchedules(CancellationToken.None);
 
@@ -70,7 +70,7 @@ public class JobSchedulerTests
 	[Fact]
 	public async Task GetSchedules_leaves_out_a_schedule_set_to_zero()
 	{
-		_settings.Every[JobType.SyncPlaylists] = TimeSpan.Zero;
+		_settings.Schedules[JobType.SyncPlaylists] = TimeSpan.Zero;
 
 		var schedules = await JobScheduler().GetSchedules(CancellationToken.None);
 
@@ -121,7 +121,7 @@ public class JobSchedulerTests
 	[Fact]
 	public async Task EnqueueDue_does_not_queue_a_schedule_that_is_off_and_returns_null_when_all_are_off()
 	{
-		_settings.Every.Clear();
+		_settings.Schedules.Clear();
 
 		var nextDueAt = await JobScheduler().EnqueueDue(CancellationToken.None);
 

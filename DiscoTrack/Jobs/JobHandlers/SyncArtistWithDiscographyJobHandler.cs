@@ -1,13 +1,17 @@
-using DiscoTrack.Artists;
 using DiscoTrack.Discography.SyncArtistWithDiscography;
 using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Jobs.JobHandlers;
 
-public class SyncArtistWithDiscographyJobHandler(ISyncArtistWithDiscographyService syncArtistWithDiscography, ILogger<SyncArtistWithDiscographyJobHandler> logger) : ISyncArtistWithDiscographyJobHandler
+public class SyncArtistWithDiscographyJobHandler(ISyncArtistWithDiscographyService syncArtistWithDiscography, ILogger<SyncArtistWithDiscographyJobHandler> logger) : IJobHandler
 {
-	public async Task Execute(ArtistId artistId, CancellationToken cancellationToken)
+	public async Task Execute(Job job, CancellationToken cancellationToken)
 	{
+		if (job.ArtistId is not { } artistId)
+		{
+			throw new JobFailedException($"{job.Type} job {job.Id} has no artist id");
+		}
+
 		var result = await syncArtistWithDiscography.Run(artistId, cancellationToken);
 
 		if (result.IsLeft)

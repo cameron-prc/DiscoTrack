@@ -9,13 +9,17 @@ public class SyncAllArtistsWithDiscographyJobHandler(
 	ICatalogue catalogue,
 	IJobQueue jobQueue,
 	IDiscographySource discographySource,
-	JobScheduleSettings scheduleSettings,
+	JobSettings settings,
 	TimeProvider timeProvider,
-	ILogger<SyncAllArtistsWithDiscographyJobHandler> logger) : ISyncAllArtistsWithDiscographyJobHandler
+	ILogger<SyncAllArtistsWithDiscographyJobHandler> logger) : IJobHandler
 {
-	/// <summary>Queues a discography sync for each tracked artist, or each one that is due. Each runs, fails and is tried again on its own.</summary>
-	public async Task Execute(bool onlyDue, CancellationToken cancellationToken)
+	/// <summary>
+	/// Queues a discography sync for each tracked artist, or for a due artists job only those whose last sync is old enough.
+	/// Each runs, fails and is tried again on its own.
+	/// </summary>
+	public async Task Execute(Job job, CancellationToken cancellationToken)
 	{
+		var onlyDue = job.Type == JobType.SyncDueArtistsWithDiscography;
 		var trackedArtists = (await catalogue.GetArtists(cancellationToken))
 				.Where(artist => artist.Tracked)
 				.ToList();
@@ -35,6 +39,6 @@ public class SyncAllArtistsWithDiscographyJobHandler(
 	private bool IsDue(Artist artist)
 	{
 		return !artist.LastScannedAt.TryGetValue(discographySource.ArtistProvider, out var scannedAt)
-			|| scannedAt <= timeProvider.GetUtcNow() - scheduleSettings.ArtistDiscographyMaxAge;
+			|| scannedAt <= timeProvider.GetUtcNow() - settings.ArtistDiscographyMaxAge;
 	}
 }

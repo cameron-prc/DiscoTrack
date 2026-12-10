@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 namespace DiscoTrack.Jobs;
 
 public class JobScheduler(
-	JobScheduleSettings settings,
+	JobSettings settings,
 	IJobQueue jobQueue,
 	TimeProvider timeProvider,
 	ILogger<JobScheduler> logger) : IJobScheduler
@@ -12,7 +12,7 @@ public class JobScheduler(
 	{
 		var lastRuns = await jobQueue.GetLastScheduledRuns(ct);
 
-		return settings.Every
+		return settings.Schedules
 			.Where(every => every.Value > TimeSpan.Zero)
 			.OrderBy(every => every.Key)
 			.Select(every => new JobSchedule(every.Key, every.Value, lastRuns.TryGetValue(every.Key, out var lastRunAt) ? lastRunAt : null))
@@ -42,5 +42,20 @@ public class JobScheduler(
 		}
 
 		return nextDueTimes.Count == 0 ? null : nextDueTimes.Min();
+	}
+}
+
+/// <summary>A job queued at a steady interval, with when it was last queued.</summary>
+public record JobSchedule(JobType JobType, TimeSpan Every, DateTimeOffset? LastRunAt)
+{
+	/// <summary>When the job is next queued. A schedule that has never run is due at once.</summary>
+	public DateTimeOffset? NextDueAt
+	{
+		get { return LastRunAt + Every; }
+	}
+
+	public bool IsDue(DateTimeOffset now)
+	{
+		return NextDueAt is not { } nextDueAt || nextDueAt <= now;
 	}
 }

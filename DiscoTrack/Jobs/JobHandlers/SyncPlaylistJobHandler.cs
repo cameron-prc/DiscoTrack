@@ -1,13 +1,17 @@
-using DiscoTrack.Playlists;
 using DiscoTrack.Playlists.ImportPlaylist;
 using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Jobs.JobHandlers;
 
-public class SyncPlaylistJobHandler(IImportPlaylistService importPlaylist, ILogger<SyncPlaylistJobHandler> logger) : ISyncPlaylistJobHandler
+public class SyncPlaylistJobHandler(IImportPlaylistService importPlaylist, ILogger<SyncPlaylistJobHandler> logger) : IJobHandler
 {
-	public async Task Execute(PlaylistId playlistId, CancellationToken cancellationToken)
+	public async Task Execute(Job job, CancellationToken cancellationToken)
 	{
+		if (job.PlaylistId is not { } playlistId)
+		{
+			throw new JobFailedException($"{job.Type} job {job.Id} has no playlist id");
+		}
+
 		var result = await importPlaylist.Run(playlistId, onlyWhenChanged: false, cancellationToken);
 
 		if (result.IsLeft)

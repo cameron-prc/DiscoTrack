@@ -1,5 +1,6 @@
 using DiscoTrack.Albums;
 using DiscoTrack.Artists;
+using DiscoTrack.ExternalIds;
 using DiscoTrack.Playlists;
 
 namespace DiscoTrack.Jobs;
@@ -15,7 +16,7 @@ public class Job
 	public ArtistId? ArtistId { get; }
 	public PlaylistId? PlaylistId { get; }
 
-	/// <summary>How many times the job has been started.</summary>
+	/// <summary>How many times the job has been started. The queue counts a start as it hands the job out.</summary>
 	public int Attempts { get; private set; }
 
 	/// <summary>The job is not started before this time. Set while it waits to be tried again.</summary>
@@ -115,18 +116,6 @@ public class Job
 		return new Job(Guid.CreateVersion7(), Type, Lane, JobPriority.Requested, JobStatus.Pending, TargetId, 0, null, null, now, now, null, null);
 	}
 
-	public void MarkAsStarted()
-	{
-		var now = DateTime.UtcNow;
-
-		Status = JobStatus.Running;
-		Attempts++;
-		NotBefore = null;
-		StartedAt = now;
-		FinishedAt = null;
-		UpdatedAt = now;
-	}
-
 	public void MarkAsCompleted()
 	{
 		var now = DateTime.UtcNow;
@@ -137,23 +126,28 @@ public class Job
 		UpdatedAt = now;
 	}
 
-	public void MarkAsFailed(string? error = null)
+	/// <summary>
+	/// Ends the attempt as failed. A failure that may pass puts the job back to start again after a wait,
+	/// until its attempts run out. Returns how the attempt ended.
+	/// </summary>
+	public JobAttemptOutcome Fail(IReadOnlyList<string> errors, bool mayPass, DateTime now)
 	{
-		var now = DateTime.UtcNow;
+		// The job carries what went wrong on its last attempt, so a list of jobs can say why without reading the attempts
+		LastError = string.Join("; ", errors);
+		UpdatedAt = DateTime.UtcNow;
+
+		if (mayPass && Attempts < JobRetryPolicy.MaxAttempts)
+		{
+			Status = JobStatus.Pending;
+			NotBefore = now + JobRetryPolicy.DelayAfter(Attempts);
+
+			return JobAttemptOutcome.WillRetry;
+		}
 
 		Status = JobStatus.Failed;
-		LastError = error;
-		FinishedAt = now;
-		UpdatedAt = now;
-	}
+		FinishedAt = UpdatedAt;
 
-	/// <summary>Puts the job back to be started again once the given time has passed.</summary>
-	public void MarkForRetry(DateTime notBefore, string error)
-	{
-		Status = JobStatus.Pending;
-		NotBefore = notBefore;
-		LastError = error;
-		UpdatedAt = DateTime.UtcNow;
+		return JobAttemptOutcome.Failed;
 	}
 
 	/// <summary>Puts a job that was stopped part way back as it was before it started. The attempt does not count.</summary>
@@ -162,5 +156,90 @@ public class Job
 		Status = JobStatus.Pending;
 		Attempts = Math.Max(0, Attempts - 1);
 		UpdatedAt = DateTime.UtcNow;
+	}
+}
+
+public enum JobType
+{
+	SyncLibrary,
+	SyncAlbumWithDiscography,
+	SyncArtistWithDiscography,
+	SyncAllArtistsWithDiscography,
+	SyncDueArtistsWithDiscography,
+	SyncListenHistory,
+	SyncPlaylists,
+	SyncPlaylist,
+	TrimJobHistory
+}
+
+public enum JobStatus
+{
+	Pending,
+	Running,
+	Completed,
+	Failed
+}
+
+/// <summary>Which pending job runs first. A higher priority always goes ahead of a lower one; within one, the oldest goes first.</summary>
+public enum JobPriority
+{
+	/// <summary>Work another job fanned out, or a backfill.</summary>
+	Bulk = 0,
+
+	/// <summary>Work that runs on a schedule.</summary>
+	Scheduled = 1,
+
+	/// <summary>Work someone asked for and is waiting on.</summary>
+	Requested = 2
+}
+
+/// <summary>Whose limits a job runs under. When a provider asks for a pause, only the jobs in its lane wait.</summary>
+public enum JobLane
+{
+	Local,
+	MusicBrainz,
+	Spotify,
+	YouTube
+}
+
+public static class JobLanes
+{
+	public static JobLane For(JobType type)
+	{
+		return type switch
+		{
+			JobType.SyncAlbumWithDiscography => JobLane.MusicBrainz,
+			JobType.SyncArtistWithDiscography => JobLane.MusicBrainz,
+			JobType.SyncListenHistory => JobLane.Spotify,
+			_ => JobLane.Local,
+		};
+	}
+
+	public static JobLane ForPlaylist(Provider playlistProvider)
+	{
+		return playlistProvider == Provider.YouTubePlaylist ? JobLane.YouTube : JobLane.Spotify;
+	}
+}
+
+public static class JobRetryPolicy
+{
+	// How long to wait after the first, second, third and fourth failed attempt
+	private static readonly TimeSpan[] Delays =
+	[
+		TimeSpan.FromSeconds(30),
+		TimeSpan.FromMinutes(2),
+		TimeSpan.FromMinutes(10),
+		TimeSpan.FromHours(1),
+	];
+
+	/// <summary>A job that still cannot finish on this attempt has failed.</summary>
+	public static int MaxAttempts
+	{
+		get { return Delays.Length + 1; }
+	}
+
+	public static TimeSpan DelayAfter(int attempts)
+	{
+		return Delays[Math.Clamp(attempts, 1, Delays.Length) - 1];
 	}
 }

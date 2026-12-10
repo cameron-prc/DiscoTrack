@@ -2,5 +2,6 @@ namespace DiscoTrack.Jobs;
 
 public interface IJobRunner
 {
-	Task Start(Job job, CancellationToken cancellationToken);
+	/// <summary>Runs a job the queue has handed out, then stores how it ended with the record of the attempt.</summary>
+	Task Run(Job job, CancellationToken cancellationToken);
 }

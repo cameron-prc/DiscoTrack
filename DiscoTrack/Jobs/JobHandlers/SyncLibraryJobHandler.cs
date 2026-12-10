@@ -6,9 +6,9 @@ using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Jobs.JobHandlers;
 
-public class SyncLibraryJobHandler(SyncLibrary syncLibrary, ILogger<SyncLibraryJobHandler> logger) : ISyncLibraryHandler
+public class SyncLibraryJobHandler(SyncLibrary syncLibrary, ILogger<SyncLibraryJobHandler> logger) : IJobHandler
 {
-	public async Task Execute(CancellationToken cancellationToken)
+	public async Task Execute(Job job, CancellationToken cancellationToken)
 	{
 		var result = await syncLibrary.Run(cancellationToken);
 

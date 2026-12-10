@@ -30,27 +30,27 @@ public static class DependencyInjection
 	{
 		services.TryAddSingleton(TimeProvider.System);
 		services.TryAddSingleton<ILanePauses, LanePauses>();
-		services.TryAddSingleton(new JobScheduleSettings());
 		services.TryAddSingleton(new JobSettings());
-		services.AddScoped<IJobScheduler, JobScheduler>();
+		services.AddSingleton<IJobScheduler, JobScheduler>();
 		services.AddScoped<SyncLibrary>();
-		services.AddScoped<ISyncLibraryHandler, SyncLibraryJobHandler>();
+		services.AddKeyedScoped<IJobHandler, SyncLibraryJobHandler>(JobType.SyncLibrary);
 		services.AddScoped<IDiscographyAlbumResolver, DiscographyAlbumResolver>();
 		services.AddScoped<ISyncAlbumWithDiscographyService,SyncAlbumWithDiscographyService>();
-		services.AddScoped<ISyncAlbumWithDiscographyJobHandler, SyncAlbumWithDiscographyJobHandler>();
+		services.AddKeyedScoped<IJobHandler, SyncAlbumWithDiscographyJobHandler>(JobType.SyncAlbumWithDiscography);
 		services.AddScoped<IDiscographyArtistResolver, DiscographyArtistResolver>();
 		services.AddScoped<ISyncArtistWithDiscographyService, SyncArtistWithDiscographyService>();
-		services.AddScoped<ISyncArtistWithDiscographyJobHandler, SyncArtistWithDiscographyJobHandler>();
-		services.AddScoped<ISyncAllArtistsWithDiscographyJobHandler, SyncAllArtistsWithDiscographyJobHandler>();
+		services.AddKeyedScoped<IJobHandler, SyncArtistWithDiscographyJobHandler>(JobType.SyncArtistWithDiscography);
+		services.AddKeyedScoped<IJobHandler, SyncAllArtistsWithDiscographyJobHandler>(JobType.SyncAllArtistsWithDiscography);
+		services.AddKeyedScoped<IJobHandler, SyncAllArtistsWithDiscographyJobHandler>(JobType.SyncDueArtistsWithDiscography);
 		services.AddScoped<ISyncListenHistoryService, SyncListenHistoryService>();
 		services.AddScoped<IResolveProviderTracksService, ResolveProviderTracksService>();
-		services.AddScoped<ISyncListenHistoryJobHandler, SyncListenHistoryJobHandler>();
+		services.AddKeyedScoped<IJobHandler, SyncListenHistoryJobHandler>(JobType.SyncListenHistory);
 		services.AddScoped<ISyncPlaylistsService, SyncPlaylistsService>();
 		services.AddScoped<IImportPlaylistService, ImportPlaylistService>();
 		services.AddScoped<IAddPlaylistService, AddPlaylistService>();
-		services.AddScoped<ISyncPlaylistsJobHandler, SyncPlaylistsJobHandler>();
-		services.AddScoped<ISyncPlaylistJobHandler, SyncPlaylistJobHandler>();
-		services.AddScoped<ITrimJobHistoryJobHandler, TrimJobHistoryJobHandler>();
+		services.AddKeyedScoped<IJobHandler, SyncPlaylistsJobHandler>(JobType.SyncPlaylists);
+		services.AddKeyedScoped<IJobHandler, SyncPlaylistJobHandler>(JobType.SyncPlaylist);
+		services.AddKeyedScoped<IJobHandler, TrimJobHistoryJobHandler>(JobType.TrimJobHistory);
 		services.AddScoped<IJobRunner, JobRunner>();
 		return services;
 	}

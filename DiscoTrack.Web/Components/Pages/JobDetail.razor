@@ -1,6 +1,5 @@
 @page "/jobs/{Id:guid}"
 @inject IJobQueue JobQueue
-@inject IJobAttempts JobAttempts
 @inject NavigationManager Navigation
 
 @if (_loading)
@@ -101,7 +100,7 @@ else
 	private async Task Load()
 	{
 		_job = await JobQueue.Get(Id, CancellationToken.None);
-		_attempts = _job is null ? [] : await JobAttempts.GetForJob(Id, CancellationToken.None);
+		_attempts = _job is null ? [] : await JobQueue.GetAttempts(Id, CancellationToken.None);
 		_loading = false;
 	}
 

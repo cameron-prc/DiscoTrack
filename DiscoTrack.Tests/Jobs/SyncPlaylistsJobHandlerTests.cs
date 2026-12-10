@@ -39,7 +39,7 @@ public class SyncPlaylistsJobHandlerTests
 		var removed = Playlist("pl-old");
 		removed.RemovedAt = DateTimeOffset.UnixEpoch;
 
-		await Handler().Execute(CancellationToken.None);
+		await Handler().Execute(new Job(JobType.SyncPlaylists), CancellationToken.None);
 
 		var job = Assert.Single(_enqueued);
 		Assert.Equal((JobType.SyncPlaylist, (PlaylistId?)changed.Id, JobPriority.Bulk), (job.Type, job.PlaylistId, job.Priority));
@@ -51,7 +51,7 @@ public class SyncPlaylistsJobHandlerTests
 		Playlist("pl-road-trip");
 		_playlists.Add(new Playlist { ExternalId = new YouTubePlaylistId("PLexampleRoadTrip0001"), Name = "Videos", Tracked = true });
 
-		await Handler().Execute(CancellationToken.None);
+		await Handler().Execute(new Job(JobType.SyncPlaylists), CancellationToken.None);
 
 		Assert.Equal([JobLane.Spotify, JobLane.YouTube], _enqueued.Select(job => job.Lane));
 	}
@@ -63,7 +63,7 @@ public class SyncPlaylistsJobHandlerTests
 		_syncPlaylists.Setup(sync => sync.Run(It.IsAny<CancellationToken>()))
 			.ReturnsAsync(new List<ISyncPlaylistsError> { new UnableToReadPlaylistSourceError("not connected") });
 
-		await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(CancellationToken.None));
+		await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(new Job(JobType.SyncPlaylists), CancellationToken.None));
 
 		Assert.Empty(_enqueued);
 	}

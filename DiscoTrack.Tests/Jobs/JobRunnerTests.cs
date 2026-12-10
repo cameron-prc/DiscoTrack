@@ -1,9 +1,6 @@
-using DiscoTrack.Albums;
-using DiscoTrack.Artists;
-using DiscoTrack.ExternalIds;
 using DiscoTrack.Jobs;
 using DiscoTrack.Jobs.JobHandlers;
-using DiscoTrack.Playlists;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -11,188 +8,77 @@ namespace DiscoTrack.Tests.Jobs;
 
 public class JobRunnerTests
 {
-	private readonly Mock<ISyncLibraryHandler> _handler = new();
-	private readonly Mock<ISyncAlbumWithDiscographyJobHandler> _discographyHandler = new();
-	private readonly Mock<ISyncArtistWithDiscographyJobHandler> _artistDiscographyHandler = new();
-	private readonly Mock<ISyncAllArtistsWithDiscographyJobHandler> _allArtistsDiscographyHandler = new();
-	private readonly Mock<ISyncListenHistoryJobHandler> _listenHistoryHandler = new();
-	private readonly Mock<ISyncPlaylistsJobHandler> _playlistsHandler = new();
 	private static readonly DateTimeOffset Now = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
 
-	private readonly Mock<ISyncPlaylistJobHandler> _playlistHandler = new();
+	private readonly Mock<IJobHandler> _handler = new();
+	private readonly Mock<IJobHandler> _listenHistoryHandler = new();
+	private readonly Mock<IJobQueue> _jobQueue = new();
 	private readonly Mock<TimeProvider> _time = new();
-	private readonly Mock<IJobAttempts> _attempts = new();
-	private readonly Mock<ITrimJobHistoryJobHandler> _trimHandler = new();
 	private readonly JobSettings _settings = new() { TimeLimit = TimeSpan.Zero };
 	private readonly List<JobAttempt> _recorded = [];
 
 	public JobRunnerTests()
 	{
 		_time.Setup(time => time.GetUtcNow()).Returns(Now);
-		_attempts.Setup(attempts => attempts.Save(It.IsAny<JobAttempt>(), It.IsAny<CancellationToken>()))
-			.Callback((JobAttempt attempt, CancellationToken _) => _recorded.Add(attempt))
+		_jobQueue.Setup(queue => queue.Save(It.IsAny<Job>(), It.IsAny<JobAttempt>(), It.IsAny<CancellationToken>()))
+			.Callback((Job _, JobAttempt attempt, CancellationToken _) => _recorded.Add(attempt))
 			.Returns(Task.CompletedTask);
 	}
 
 	private JobRunner Runner()
 	{
-		return new JobRunner(_handler.Object, _discographyHandler.Object, _artistDiscographyHandler.Object, _allArtistsDiscographyHandler.Object, _listenHistoryHandler.Object, _playlistsHandler.Object, _playlistHandler.Object, _trimHandler.Object, _attempts.Object, _settings, _time.Object, NullLogger<JobRunner>.Instance);
+		var handlers = new ServiceCollection()
+			.AddKeyedSingleton(JobType.SyncLibrary, _handler.Object)
+			.AddKeyedSingleton(JobType.SyncListenHistory, _listenHistoryHandler.Object)
+			.BuildServiceProvider();
+
+		return new JobRunner(handlers, _jobQueue.Object, _settings, _time.Object, NullLogger<JobRunner>.Instance);
 	}
 
-	[Fact]
-	public async Task Runs_the_sync_discography_album_handler_with_the_jobs_album_id()
+	// A job as the queue hands it out: running, with the attempt counted
+	private static Job Started(JobType type = JobType.SyncLibrary, int attempts = 1)
 	{
-		var albumId = AlbumId.New();
-		using var cts = new CancellationTokenSource();
+		var startedAt = Now.UtcDateTime;
 
-		await Runner().Start(new Job(JobType.SyncAlbumWithDiscography, albumId), cts.Token);
-
-		_discographyHandler.Verify(h => h.Execute(albumId, cts.Token), Times.Once);
-		_handler.Verify(h => h.Execute(It.IsAny<CancellationToken>()), Times.Never);
+		return new Job(Guid.CreateVersion7(), type, JobLanes.For(type), JobPriority.Requested, JobStatus.Running, null, attempts, null, null, startedAt, startedAt, startedAt, null);
 	}
 
-	[Fact]
-	public async Task Fails_a_sync_discography_album_job_that_has_no_album_id()
+	private void HandlerThrows(Exception exception)
 	{
-		var job = new Job(JobType.SyncAlbumWithDiscography);
-
-		await Runner().Start(job, CancellationToken.None);
-
-		Assert.Equal(JobStatus.Failed, job.Status);
-		_discographyHandler.Verify(h => h.Execute(It.IsAny<AlbumId>(), It.IsAny<CancellationToken>()), Times.Never);
-	}
-
-	[Fact]
-	public async Task Runs_the_sync_discography_artist_handler_with_the_jobs_artist_id()
-	{
-		var artistId = ArtistId.New();
-		using var cts = new CancellationTokenSource();
-
-		await Runner().Start(new Job(JobType.SyncArtistWithDiscography, artistId), cts.Token);
-
-		_artistDiscographyHandler.Verify(h => h.Execute(artistId, cts.Token), Times.Once);
-		_discographyHandler.Verify(h => h.Execute(It.IsAny<AlbumId>(), It.IsAny<CancellationToken>()), Times.Never);
-	}
-
-	[Fact]
-	public async Task Fails_a_sync_discography_artist_job_that_has_no_artist_id()
-	{
-		var job = new Job(JobType.SyncArtistWithDiscography);
-
-		await Runner().Start(job, CancellationToken.None);
-
-		Assert.Equal(JobStatus.Failed, job.Status);
-		_artistDiscographyHandler.Verify(h => h.Execute(It.IsAny<ArtistId>(), It.IsAny<CancellationToken>()), Times.Never);
-	}
-
-	[Fact]
-	public async Task Runs_the_sync_all_artists_handler_for_a_sync_all_artists_job()
-	{
-		using var cts = new CancellationTokenSource();
-
-		await Runner().Start(new Job(JobType.SyncAllArtistsWithDiscography), cts.Token);
-
-		_allArtistsDiscographyHandler.Verify(h => h.Execute(false, cts.Token), Times.Once);
-		_artistDiscographyHandler.Verify(h => h.Execute(It.IsAny<ArtistId>(), It.IsAny<CancellationToken>()), Times.Never);
-		_handler.Verify(h => h.Execute(It.IsAny<CancellationToken>()), Times.Never);
-	}
-
-	[Fact]
-	public async Task Runs_the_sync_all_artists_handler_for_due_artists_only_for_a_sync_due_artists_job()
-	{
-		using var cts = new CancellationTokenSource();
-
-		await Runner().Start(new Job(JobType.SyncDueArtistsWithDiscography), cts.Token);
-
-		_allArtistsDiscographyHandler.Verify(h => h.Execute(true, cts.Token), Times.Once);
-		_allArtistsDiscographyHandler.Verify(h => h.Execute(false, It.IsAny<CancellationToken>()), Times.Never);
-	}
-
-	[Fact]
-	public async Task Runs_the_sync_listen_history_handler_for_a_sync_listen_history_job()
-	{
-		using var cts = new CancellationTokenSource();
-
-		await Runner().Start(new Job(JobType.SyncListenHistory), cts.Token);
-
-		_listenHistoryHandler.Verify(h => h.Execute(cts.Token), Times.Once);
-		_handler.Verify(h => h.Execute(It.IsAny<CancellationToken>()), Times.Never);
-	}
-
-	[Fact]
-	public async Task Runs_the_sync_playlists_handler_for_a_sync_playlists_job()
-	{
-		using var cts = new CancellationTokenSource();
-
-		await Runner().Start(new Job(JobType.SyncPlaylists), cts.Token);
-
-		_playlistsHandler.Verify(h => h.Execute(cts.Token), Times.Once);
-		_handler.Verify(h => h.Execute(It.IsAny<CancellationToken>()), Times.Never);
-	}
-
-	[Fact]
-	public async Task Runs_the_sync_playlist_handler_with_the_jobs_playlist_id()
-	{
-		var playlist = new Playlist { ExternalId = new SpotifyPlaylistId("pl-road-trip"), Name = "Road Trip" };
-		using var cts = new CancellationTokenSource();
-
-		await Runner().Start(new Job(JobType.SyncPlaylist, playlist), cts.Token);
-
-		_playlistHandler.Verify(h => h.Execute(playlist.Id, cts.Token), Times.Once);
-		_playlistsHandler.Verify(h => h.Execute(It.IsAny<CancellationToken>()), Times.Never);
-	}
-
-	[Fact]
-	public async Task Fails_a_sync_playlist_job_that_has_no_playlist_id()
-	{
-		var job = new Job(JobType.SyncPlaylist);
-
-		await Runner().Start(job, CancellationToken.None);
-
-		Assert.Equal(JobStatus.Failed, job.Status);
-		_playlistHandler.Verify(h => h.Execute(It.IsAny<PlaylistId>(), It.IsAny<CancellationToken>()), Times.Never);
-	}
-
-	[Fact]
-	public async Task Runs_the_sync_library_handler_for_a_sync_library_job()
-	{
-		await Runner().Start(new Job(JobType.SyncLibrary), CancellationToken.None);
-
-		_handler.Verify(h => h.Execute(It.IsAny<CancellationToken>()), Times.Once);
-	}
-
-	[Fact]
-	public async Task Passes_the_cancellation_token_to_the_handler()
-	{
-		using var cts = new CancellationTokenSource();
-
-		await Runner().Start(new Job(JobType.SyncLibrary), cts.Token);
-
-		_handler.Verify(h => h.Execute(cts.Token), Times.Once);
-	}
-
-	[Fact]
-	public async Task Job_is_running_while_the_handler_executes()
-	{
-		var job = new Job(JobType.SyncLibrary);
-		JobStatus? statusDuringExecute = null;
 		_handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.Callback(() => statusDuringExecute = job.Status)
-			.Returns(Task.CompletedTask);
+			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
+			.ThrowsAsync(exception);
+	}
 
-		await Runner().Start(job, CancellationToken.None);
+	[Fact]
+	public async Task Runs_the_handler_registered_for_the_jobs_type_with_the_job_and_the_token()
+	{
+		var job = Started(JobType.SyncListenHistory);
+		using var cts = new CancellationTokenSource();
 
-		Assert.Equal(JobStatus.Running, statusDuringExecute);
-		Assert.NotNull(job.StartedAt);
+		await Runner().Run(job, cts.Token);
+
+		_listenHistoryHandler.Verify(h => h.Execute(job, cts.Token), Times.Once);
+		_handler.Verify(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()), Times.Never);
+	}
+
+	[Fact]
+	public async Task Fails_a_job_whose_type_has_no_handler()
+	{
+		var job = Started(JobType.SyncPlaylists);
+
+		await Runner().Run(job, CancellationToken.None);
+
+		Assert.Equal(JobStatus.Failed, job.Status);
+		Assert.Equal($"No handler for SyncPlaylists job {job.Id}", job.LastError);
 	}
 
 	[Fact]
 	public async Task Completes_the_job_when_the_handler_succeeds()
 	{
-		var job = new Job(JobType.SyncLibrary);
+		var job = Started();
 
-		await Runner().Start(job, CancellationToken.None);
+		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Completed, job.Status);
 		Assert.NotNull(job.FinishedAt);
@@ -201,12 +87,10 @@ public class JobRunnerTests
 	[Fact]
 	public async Task Fails_the_job_and_swallows_the_exception_when_the_handler_throws()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		_handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.ThrowsAsync(new InvalidOperationException("boom"));
+		var job = Started();
+		HandlerThrows(new InvalidOperationException("boom"));
 
-		await Runner().Start(job, CancellationToken.None);
+		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Failed, job.Status);
 		Assert.NotNull(job.FinishedAt);
@@ -215,14 +99,14 @@ public class JobRunnerTests
 	[Fact]
 	public async Task Puts_the_job_back_without_counting_the_attempt_when_the_token_is_cancelled_during_the_handler()
 	{
-		var job = new Job(JobType.SyncLibrary);
+		var job = Started();
 		using var cts = new CancellationTokenSource();
 		_handler
-			.Setup(h => h.Execute(cts.Token))
+			.Setup(h => h.Execute(job, cts.Token))
 			.Callback(cts.Cancel)
 			.ThrowsAsync(new OperationCanceledException(cts.Token));
 
-		await Runner().Start(job, cts.Token);
+		await Runner().Run(job, cts.Token);
 
 		Assert.Equal(JobStatus.Pending, job.Status);
 		Assert.Equal(0, job.Attempts);
@@ -230,24 +114,12 @@ public class JobRunnerTests
 	}
 
 	[Fact]
-	public async Task Counts_each_start_as_an_attempt()
-	{
-		var job = new Job(JobType.SyncLibrary);
-
-		await Runner().Start(job, CancellationToken.None);
-
-		Assert.Equal(1, job.Attempts);
-	}
-
-	[Fact]
 	public async Task Puts_the_job_back_to_run_later_when_the_handler_asks_for_another_try()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		_handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.ThrowsAsync(new JobRetryException("Library sync failed with 1 errors"));
+		var job = Started();
+		HandlerThrows(new JobRetryException("Library sync failed with 1 errors"));
 
-		await Runner().Start(job, CancellationToken.None);
+		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Pending, job.Status);
 		Assert.Equal(1, job.Attempts);
@@ -256,48 +128,25 @@ public class JobRunnerTests
 	}
 
 	[Fact]
-	public async Task Waits_longer_after_each_failed_attempt()
-	{
-		var job = new Job(JobType.SyncLibrary);
-		_handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.ThrowsAsync(new JobRetryException("not connected"));
-
-		await Runner().Start(job, CancellationToken.None);
-		var first = job.NotBefore;
-		await Runner().Start(job, CancellationToken.None);
-
-		Assert.Equal(2, job.Attempts);
-		Assert.True(job.NotBefore > first);
-	}
-
-	[Fact]
 	public async Task Fails_the_job_once_the_last_attempt_still_asks_for_another_try()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		_handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.ThrowsAsync(new JobRetryException("not connected"));
+		var job = Started(attempts: JobRetryPolicy.MaxAttempts);
+		HandlerThrows(new JobRetryException("not connected"));
 
-		for (var attempt = 1; attempt <= JobRetryPolicy.MaxAttempts; attempt++)
-		{
-			await Runner().Start(job, CancellationToken.None);
-		}
+		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Failed, job.Status);
-		Assert.Equal(JobRetryPolicy.MaxAttempts, job.Attempts);
 		Assert.Equal("not connected", job.LastError);
+		Assert.Equal(JobAttemptOutcome.Failed, Assert.Single(_recorded).Outcome);
 	}
 
 	[Fact]
 	public async Task Fails_the_job_at_once_with_the_reason_when_the_handler_fails_for_good()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		_handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.ThrowsAsync(new JobFailedException("the album is not in the catalogue"));
+		var job = Started();
+		HandlerThrows(new JobFailedException("the album is not in the catalogue"));
 
-		await Runner().Start(job, CancellationToken.None);
+		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Failed, job.Status);
 		Assert.Equal("the album is not in the catalogue", job.LastError);
@@ -307,22 +156,35 @@ public class JobRunnerTests
 	[Fact]
 	public async Task Fails_the_job_when_the_handler_throws_cancellation_without_the_token_being_cancelled()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		_handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.ThrowsAsync(new OperationCanceledException());
+		var job = Started();
+		HandlerThrows(new OperationCanceledException());
 
-		await Runner().Start(job, CancellationToken.None);
+		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Failed, job.Status);
 	}
 
 	[Fact]
+	public async Task Stores_how_the_job_ended_with_the_attempt_even_when_asked_to_stop()
+	{
+		var job = Started();
+		using var cts = new CancellationTokenSource();
+		_handler
+			.Setup(h => h.Execute(job, cts.Token))
+			.Callback(cts.Cancel)
+			.ThrowsAsync(new OperationCanceledException(cts.Token));
+
+		await Runner().Run(job, cts.Token);
+
+		_jobQueue.Verify(queue => queue.Save(job, It.IsAny<JobAttempt>(), CancellationToken.None), Times.Once);
+	}
+
+	[Fact]
 	public async Task Records_a_completed_attempt_with_its_times_and_no_errors()
 	{
-		var job = new Job(JobType.SyncLibrary);
+		var job = Started();
 
-		await Runner().Start(job, CancellationToken.None);
+		await Runner().Run(job, CancellationToken.None);
 
 		var attempt = Assert.Single(_recorded);
 		Assert.Equal((job.Id, 1, JobAttemptOutcome.Completed), (attempt.JobId, attempt.Number, attempt.Outcome));
@@ -333,12 +195,10 @@ public class JobRunnerTests
 	[Fact]
 	public async Task Records_each_error_of_an_attempt_that_failed_for_good()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		_handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.ThrowsAsync(new JobFailedException("Sync failed with 2 errors", ["The artist is not in the catalogue", "An album could not be saved: database is locked"]));
+		var job = Started();
+		HandlerThrows(new JobFailedException("Sync failed with 2 errors", ["The artist is not in the catalogue", "An album could not be saved: database is locked"]));
 
-		await Runner().Start(job, CancellationToken.None);
+		await Runner().Run(job, CancellationToken.None);
 
 		var attempt = Assert.Single(_recorded);
 		Assert.Equal((1, JobAttemptOutcome.Failed), (attempt.Number, attempt.Outcome));
@@ -347,30 +207,25 @@ public class JobRunnerTests
 	}
 
 	[Fact]
-	public async Task Records_every_attempt_of_a_job_that_is_tried_again_under_its_own_number()
+	public async Task Records_an_attempt_that_will_be_tried_again_under_the_jobs_attempt_number()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		_handler
-			.SetupSequence(h => h.Execute(It.IsAny<CancellationToken>()))
-			.ThrowsAsync(new JobRetryException("Library sync failed with 1 errors", ["Albums could not be read from the library: not connected"]))
-			.Returns(Task.CompletedTask);
+		var job = Started(attempts: 2);
+		HandlerThrows(new JobRetryException("Library sync failed with 1 errors", ["Albums could not be read from the library: not connected"]));
 
-		await Runner().Start(job, CancellationToken.None);
-		await Runner().Start(job, CancellationToken.None);
+		await Runner().Run(job, CancellationToken.None);
 
-		Assert.Equal([(1, JobAttemptOutcome.WillRetry), (2, JobAttemptOutcome.Completed)], _recorded.Select(attempt => (attempt.Number, attempt.Outcome)));
-		Assert.Equal(["Albums could not be read from the library: not connected"], _recorded[0].Errors);
+		var attempt = Assert.Single(_recorded);
+		Assert.Equal((2, JobAttemptOutcome.WillRetry), (attempt.Number, attempt.Outcome));
+		Assert.Equal(["Albums could not be read from the library: not connected"], attempt.Errors);
 	}
 
 	[Fact]
 	public async Task Records_the_message_of_an_unexpected_exception_as_the_attempts_error()
 	{
-		var job = new Job(JobType.SyncLibrary);
-		_handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.ThrowsAsync(new InvalidOperationException("database is locked"));
+		var job = Started();
+		HandlerThrows(new InvalidOperationException("database is locked"));
 
-		await Runner().Start(job, CancellationToken.None);
+		await Runner().Run(job, CancellationToken.None);
 
 		var attempt = Assert.Single(_recorded);
 		Assert.Equal(JobAttemptOutcome.Failed, attempt.Outcome);
@@ -380,56 +235,34 @@ public class JobRunnerTests
 	[Fact]
 	public async Task Records_an_attempt_stopped_part_way_under_the_number_the_next_attempt_takes()
 	{
-		var job = new Job(JobType.SyncLibrary);
+		var job = Started();
 		using var cts = new CancellationTokenSource();
 		_handler
-			.SetupSequence(h => h.Execute(It.IsAny<CancellationToken>()))
+			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
 			.Returns(() =>
 			{
 				cts.Cancel();
 
 				return Task.FromCanceled(cts.Token);
-			})
-			.Returns(Task.CompletedTask);
+			});
 
-		await Runner().Start(job, cts.Token);
-		await Runner().Start(job, CancellationToken.None);
+		await Runner().Run(job, cts.Token);
 
-		Assert.Equal([(1, JobAttemptOutcome.Interrupted), (1, JobAttemptOutcome.Completed)], _recorded.Select(attempt => (attempt.Number, attempt.Outcome)));
-	}
-
-	[Fact]
-	public async Task Ends_the_job_as_it_went_when_the_attempt_cannot_be_recorded()
-	{
-		var job = new Job(JobType.SyncLibrary);
-		_attempts.Setup(attempts => attempts.Save(It.IsAny<JobAttempt>(), It.IsAny<CancellationToken>()))
-			.ThrowsAsync(new InvalidOperationException("database is locked"));
-
-		await Runner().Start(job, CancellationToken.None);
-
-		Assert.Equal(JobStatus.Completed, job.Status);
-	}
-
-	[Fact]
-	public async Task Runs_the_trim_job_history_handler_for_a_trim_job_history_job()
-	{
-		using var cts = new CancellationTokenSource();
-
-		await Runner().Start(new Job(JobType.TrimJobHistory), cts.Token);
-
-		_trimHandler.Verify(h => h.Execute(cts.Token), Times.Once);
+		var attempt = Assert.Single(_recorded);
+		Assert.Equal((1, JobAttemptOutcome.Interrupted), (attempt.Number, attempt.Outcome));
+		Assert.Equal(0, job.Attempts);
 	}
 
 	[Fact]
 	public async Task Stops_a_job_that_runs_past_the_time_limit_and_puts_it_back_to_run_later()
 	{
-		var job = new Job(JobType.SyncLibrary);
+		var job = Started();
 		_settings.TimeLimit = TimeSpan.FromMilliseconds(50);
 		_handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.Returns((CancellationToken ct) => Task.Delay(Timeout.Infinite, ct));
+			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
+			.Returns((Job _, CancellationToken ct) => Task.Delay(Timeout.Infinite, ct));
 
-		await Runner().Start(job, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+		await Runner().Run(job, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
 
 		Assert.Equal(JobStatus.Pending, job.Status);
 		Assert.Equal(Now.UtcDateTime + JobRetryPolicy.DelayAfter(1), job.NotBefore);
@@ -442,10 +275,10 @@ public class JobRunnerTests
 	[Fact]
 	public async Task Lets_a_job_that_ends_within_the_time_limit_complete()
 	{
-		var job = new Job(JobType.SyncLibrary);
+		var job = Started();
 		_settings.TimeLimit = TimeSpan.FromMinutes(1);
 
-		await Runner().Start(job, CancellationToken.None);
+		await Runner().Run(job, CancellationToken.None);
 
 		Assert.Equal(JobStatus.Completed, job.Status);
 	}
@@ -453,19 +286,19 @@ public class JobRunnerTests
 	[Fact]
 	public async Task A_job_stopped_by_shut_down_is_not_taken_for_one_that_ran_past_the_time_limit()
 	{
-		var job = new Job(JobType.SyncLibrary);
+		var job = Started();
 		using var cts = new CancellationTokenSource();
 		_settings.TimeLimit = TimeSpan.FromMinutes(1);
 		_handler
-			.Setup(h => h.Execute(It.IsAny<CancellationToken>()))
-			.Returns((CancellationToken ct) =>
+			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
+			.Returns((Job _, CancellationToken ct) =>
 			{
 				cts.Cancel();
 
 				return Task.FromCanceled(ct);
 			});
 
-		await Runner().Start(job, cts.Token);
+		await Runner().Run(job, cts.Token);
 
 		Assert.Equal((JobStatus.Pending, 0), (job.Status, job.Attempts));
 		Assert.Null(job.NotBefore);

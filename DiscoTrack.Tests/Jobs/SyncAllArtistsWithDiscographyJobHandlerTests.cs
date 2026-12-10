@@ -17,7 +17,7 @@ public class SyncAllArtistsWithDiscographyJobHandlerTests
 	private readonly Mock<IJobQueue> _jobQueue = new();
 	private readonly Mock<IDiscographySource> _discographySource = new();
 	private readonly Mock<TimeProvider> _time = new();
-	private readonly JobScheduleSettings _settings = new() { ArtistDiscographyMaxAge = TimeSpan.FromDays(7) };
+	private readonly JobSettings _settings = new() { ArtistDiscographyMaxAge = TimeSpan.FromDays(7) };
 	private readonly List<Job> _enqueued = [];
 	private readonly Artist _tool = new() { Name = "Tool", Tracked = true };
 	private readonly Artist _puscifer = new() { Name = "Puscifer", Tracked = true };
@@ -42,7 +42,7 @@ public class SyncAllArtistsWithDiscographyJobHandlerTests
 	{
 		_tool.SetLastScannedAt(Provider.MusicBrainzArtist, Now);
 
-		await Handler().Execute(onlyDue: false, CancellationToken.None);
+		await Handler().Execute(new Job(JobType.SyncAllArtistsWithDiscography), CancellationToken.None);
 
 		Assert.Equal([(ArtistId?)_tool.Id, _puscifer.Id], _enqueued.Select(job => job.ArtistId));
 		Assert.All(_enqueued, job => Assert.Equal((JobType.SyncArtistWithDiscography, JobPriority.Bulk, JobLane.MusicBrainz), (job.Type, job.Priority, job.Lane)));
@@ -53,7 +53,7 @@ public class SyncAllArtistsWithDiscographyJobHandlerTests
 	{
 		_puscifer.Tracked = false;
 
-		await Handler().Execute(onlyDue: false, CancellationToken.None);
+		await Handler().Execute(new Job(JobType.SyncAllArtistsWithDiscography), CancellationToken.None);
 
 		Assert.Equal(_tool.Id, Assert.Single(_enqueued).ArtistId);
 	}
@@ -64,7 +64,7 @@ public class SyncAllArtistsWithDiscographyJobHandlerTests
 		_tool.SetLastScannedAt(Provider.MusicBrainzArtist, Now.AddDays(-1));
 		_puscifer.SetLastScannedAt(Provider.Subsonic, Now.AddDays(-1));
 
-		await Handler().Execute(onlyDue: true, CancellationToken.None);
+		await Handler().Execute(new Job(JobType.SyncDueArtistsWithDiscography), CancellationToken.None);
 
 		Assert.Equal(_puscifer.Id, Assert.Single(_enqueued).ArtistId);
 	}
@@ -75,7 +75,7 @@ public class SyncAllArtistsWithDiscographyJobHandlerTests
 		_tool.SetLastScannedAt(Provider.MusicBrainzArtist, Now.AddDays(-7));
 		_puscifer.SetLastScannedAt(Provider.MusicBrainzArtist, Now.AddDays(-7).AddSeconds(1));
 
-		await Handler().Execute(onlyDue: true, CancellationToken.None);
+		await Handler().Execute(new Job(JobType.SyncDueArtistsWithDiscography), CancellationToken.None);
 
 		Assert.Equal(_tool.Id, Assert.Single(_enqueued).ArtistId);
 	}
@@ -86,7 +86,7 @@ public class SyncAllArtistsWithDiscographyJobHandlerTests
 		_tool.Tracked = false;
 		_puscifer.SetLastScannedAt(Provider.MusicBrainzArtist, Now);
 
-		await Handler().Execute(onlyDue: true, CancellationToken.None);
+		await Handler().Execute(new Job(JobType.SyncDueArtistsWithDiscography), CancellationToken.None);
 
 		Assert.Empty(_enqueued);
 	}
@@ -96,7 +96,7 @@ public class SyncAllArtistsWithDiscographyJobHandlerTests
 	{
 		_catalogue.Setup(catalogue => catalogue.GetArtists(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("database is locked"));
 
-		await Assert.ThrowsAsync<InvalidOperationException>(() => Handler().Execute(onlyDue: false, CancellationToken.None));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => Handler().Execute(new Job(JobType.SyncAllArtistsWithDiscography), CancellationToken.None));
 
 		Assert.Empty(_enqueued);
 	}

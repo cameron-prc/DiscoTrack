@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Dapper;
 using DiscoTrack.Infrastructure.Sqlite;
 using DiscoTrack.Jobs;
@@ -22,7 +23,7 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		""";
 
 	private const string TakeNextJob = $"""
-		UPDATE Jobs SET Status = 'Running', StartedAt = @Now, UpdatedAt = @Now
+		UPDATE Jobs SET Status = 'Running', Attempts = Attempts + 1, NotBefore = NULL, StartedAt = @Now, FinishedAt = NULL, UpdatedAt = @Now
 		WHERE Id = (
 			SELECT Id FROM Jobs
 			WHERE Status = 'Pending' AND (NotBefore IS NULL OR NotBefore <= @Now) AND Lane NOT IN @PausedLanes
@@ -39,7 +40,18 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 
 	private const string SelectNextDue = "SELECT MIN(NotBefore) FROM Jobs WHERE Status = 'Pending' AND NotBefore > @Now";
 
-	private const string ReleaseRunningJobs = "UPDATE Jobs SET Status = 'Pending' WHERE Status = 'Running'";
+	// An attempt that was stopped part way does not count, so the next one takes its number and its place
+	private const string UpsertAttempt = """
+		INSERT INTO JobAttempts (JobId, Number, StartedAt, FinishedAt, Outcome, Errors)
+		VALUES (@JobId, @Number, @StartedAt, @FinishedAt, @Outcome, @Errors)
+		ON CONFLICT (JobId, Number) DO UPDATE SET
+			StartedAt = excluded.StartedAt, FinishedAt = excluded.FinishedAt, Outcome = excluded.Outcome, Errors = excluded.Errors
+		""";
+
+	private const string SelectAttempts = "SELECT JobId, Number, StartedAt, FinishedAt, Outcome, Errors FROM JobAttempts WHERE JobId = @JobId ORDER BY Number";
+
+	// The attempt each job was part way through never ended, so it is taken back off the count
+	private const string ReleaseRunningJobs = "UPDATE Jobs SET Status = 'Pending', Attempts = MAX(0, Attempts - 1) WHERE Status = 'Running'";
 
 	private const string EndedBefore = "Status IN ('Completed', 'Failed') AND FinishedAt < @EndedBefore";
 
@@ -116,11 +128,25 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		return row is null ? null : ToJob(row);
 	}
 
-	public async Task Save(Job job, CancellationToken ct)
+	public async Task Save(Job job, JobAttempt attempt, CancellationToken ct)
 	{
 		await using var connection = await Open(ct);
+		await using var transaction = await connection.BeginTransactionAsync(ct);
 
-		await connection.ExecuteAsync(UpdateJob, ToRow(job));
+		await connection.ExecuteAsync(UpdateJob, ToRow(job), transaction);
+		await connection.ExecuteAsync(
+			UpsertAttempt,
+			new AttemptRow
+			{
+				JobId = attempt.JobId.ToString(),
+				Number = attempt.Number,
+				StartedAt = Format(attempt.StartedAt),
+				FinishedAt = Format(attempt.FinishedAt),
+				Outcome = attempt.Outcome.ToString(),
+				Errors = JsonSerializer.Serialize(attempt.Errors),
+			},
+			transaction);
+		await transaction.CommitAsync(ct);
 
 		// A job put back may be the next one to run
 		if (job.Status == JobStatus.Pending)
@@ -170,6 +196,21 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 		var row = await connection.QuerySingleOrDefaultAsync<JobRow>(SelectJob, new { Id = jobId.ToString() });
 
 		return row is null ? null : ToJob(row);
+	}
+
+	public async Task<IReadOnlyList<JobAttempt>> GetAttempts(Guid jobId, CancellationToken ct)
+	{
+		await using var connection = await Open(ct);
+
+		return (await connection.QueryAsync<AttemptRow>(SelectAttempts, new { JobId = jobId.ToString() }))
+			.Select(row => new JobAttempt(
+				Guid.Parse(row.JobId),
+				row.Number,
+				Parse(row.StartedAt),
+				Parse(row.FinishedAt),
+				Enum.Parse<JobAttemptOutcome>(row.Outcome),
+				JsonSerializer.Deserialize<List<string>>(row.Errors) ?? []))
+			.ToList();
 	}
 
 	public async Task<IReadOnlyList<Job>> GetRunning(CancellationToken ct)
@@ -311,6 +352,16 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue,
 	private static DateTime Parse(string time)
 	{
 		return DateTime.Parse(time, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+	}
+
+	private sealed class AttemptRow
+	{
+		public string JobId { get; init; } = "";
+		public int Number { get; init; }
+		public string StartedAt { get; init; } = "";
+		public string FinishedAt { get; init; } = "";
+		public string Outcome { get; init; } = "";
+		public string Errors { get; init; } = "";
 	}
 
 	private sealed class ScheduledRunRow

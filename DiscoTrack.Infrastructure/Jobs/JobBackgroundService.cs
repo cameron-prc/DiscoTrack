@@ -7,6 +7,7 @@ namespace DiscoTrack.Infrastructure.Jobs;
 
 public sealed class JobBackgroundService(
 	IJobQueue jobQueue,
+	IJobScheduler jobScheduler,
 	ILanePauses lanePauses,
 	IServiceScopeFactory scopeFactory,
 	TimeProvider timeProvider,
@@ -18,7 +19,10 @@ public sealed class JobBackgroundService(
 	// How long to hold off after the queue itself could not be read
 	private static readonly TimeSpan QueueFailureWait = TimeSpan.FromSeconds(10);
 
-	/// <summary>Runs one job at a time: the highest priority first, skipping any lane a provider has paused.</summary>
+	/// <summary>
+	/// Queues the scheduled jobs that are due, then runs one job at a time: the highest priority first,
+	/// skipping any lane a provider has paused.
+	/// </summary>
 	protected override async Task ExecuteAsync(CancellationToken stoppingToken)
 	{
 		try
@@ -33,7 +37,7 @@ public sealed class JobBackgroundService(
 				}
 				catch (Exception exception) when (exception is not OperationCanceledException)
 				{
-					logger.LogError(exception, "The job queue could not be read");
+					logger.LogError(exception, "The job queue could not be read or written");
 					await Task.Delay(QueueFailureWait, timeProvider, stoppingToken);
 				}
 			}
@@ -45,6 +49,7 @@ public sealed class JobBackgroundService(
 
 	private async Task RunNextOrWait(CancellationToken stoppingToken)
 	{
+		var nextScheduleDue = await jobScheduler.EnqueueDue(stoppingToken);
 		var now = timeProvider.GetUtcNow();
 		var pauses = lanePauses.Current(now);
 		var job = await jobQueue.TakeNext(pauses.Keys.ToList(), now.UtcDateTime, stoppingToken);
@@ -56,7 +61,7 @@ public sealed class JobBackgroundService(
 			return;
 		}
 
-		// Wake for whichever comes first: a new job, a job due to be tried again, or a pause ending
+		// Wake for whichever comes first: a new job, a job due to be tried again, a schedule coming due, or a pause ending
 		var nextDue = await jobQueue.NextDue(now.UtcDateTime, stoppingToken);
 		var wakeTimes = pauses.Values
 			.Select(until => until.UtcDateTime)
@@ -67,25 +72,21 @@ public sealed class JobBackgroundService(
 			wakeTimes.Add(due);
 		}
 
+		if (nextScheduleDue is { } scheduleDue)
+		{
+			wakeTimes.Add(scheduleDue.UtcDateTime);
+		}
+
 		var wait = wakeTimes.Count == 0 ? LongestWait : wakeTimes.Min() - now.UtcDateTime;
 
 		await jobQueue.WaitForWork(wait < LongestWait ? wait : LongestWait, stoppingToken);
 	}
 
+	// The runner stores how the job ended. Anything it lets out is a failure of the queue itself.
 	private async Task Run(Job job, CancellationToken stoppingToken)
 	{
-		try
-		{
-			await using var scope = scopeFactory.CreateAsyncScope();
-			var runner = scope.ServiceProvider.GetRequiredService<IJobRunner>();
-			await runner.Start(job, stoppingToken);
-		}
-		catch (Exception exception)
-		{
-			job.MarkAsFailed(exception.Message);
-			logger.LogError(exception, "{JobType} job {JobId} escaped the runner", job.Type, job.Id);
-		}
+		await using var scope = scopeFactory.CreateAsyncScope();
 
-		await jobQueue.Save(job, CancellationToken.None);
+		await scope.ServiceProvider.GetRequiredService<IJobRunner>().Run(job, stoppingToken);
 	}
 }
