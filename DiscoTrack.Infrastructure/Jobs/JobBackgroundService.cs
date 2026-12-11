@@ -37,7 +37,8 @@ public sealed class JobBackgroundService(
 
 		foreach (var job in await jobStore.GetRunning(stoppingToken))
 		{
-			await jobStore.Save(job, job.FailAsStopped(now), stoppingToken);
+			job.Fail([Job.StoppedError]);
+			await jobStore.Save(job, JobRetryPolicy.CanRetry(job) ? JobRetryPolicy.Retry(job, now) : null, stoppingToken);
 			logger.LogWarning("{JobType} job {JobId} was running when the app last stopped", job.Type, job.Id);
 		}
 	}

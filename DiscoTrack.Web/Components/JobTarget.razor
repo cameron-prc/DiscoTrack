@@ -1,18 +1,25 @@
 @Job.Type
-@if (Job.AlbumId is { } albumId)
+@if (Target is var (href, name))
 {
-	<a href="/albums/@albumId">album</a>
-}
-@if (Job.ArtistId is { } artistId)
-{
-	<a href="/artists/@artistId">artist</a>
-}
-@if (Job.PlaylistId is { } playlistId)
-{
-	<a href="/playlists/@playlistId">playlist</a>
+	<a href="@href">@name</a>
 }
 
 @code {
 	[Parameter, EditorRequired]
 	public Job Job { get; set; } = null!;
+
+	// The page of what the job works on, for the jobs that work on one thing
+	private (string Href, string Name)? Target
+	{
+		get
+		{
+			return Job.Type switch
+			{
+				JobType.SyncAlbumWithDiscography => ($"/albums/{Job.Request<SyncAlbumWithDiscographyRequest>().AlbumId}", "album"),
+				JobType.SyncArtistWithDiscography => ($"/artists/{Job.Request<SyncArtistWithDiscographyRequest>().ArtistId}", "artist"),
+				JobType.SyncPlaylist => ($"/playlists/{Job.Request<SyncPlaylistRequest>().PlaylistId}", "playlist"),
+				_ => null,
+			};
+		}
+	}
 }

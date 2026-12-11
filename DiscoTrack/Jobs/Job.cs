@@ -1,10 +1,9 @@
-using DiscoTrack.Albums;
-using DiscoTrack.Artists;
-using DiscoTrack.Playlists;
-
 namespace DiscoTrack.Jobs;
 
-/// <summary>One run of a piece of work. Work that is tried again gets a new job for each try, all sharing a base id.</summary>
+/// <summary>
+/// One run of a piece of work, as it is stored. Work that is tried again gets a new job for each try, all sharing a base id.
+/// What the job is to do is its request, a record of its own marked with <see cref="JobAttribute"/> and read from the job's data.
+/// </summary>
 public class Job
 {
 	public const string StoppedError = "The app stopped while the job was running";
@@ -14,19 +13,14 @@ public class Job
 	/// <summary>The first job of this work. A job that is tried again keeps the base id of the job before it.</summary>
 	public Guid BaseId { get; }
 
-	/// <summary>Which try at the work this job is, counting from one.</summary>
 	public int Attempt { get; }
 	public JobStatus Status { get; private set; }
 	public JobType Type { get; }
 	public JobPriority Priority { get; }
-	public AlbumId? AlbumId { get; }
-	public ArtistId? ArtistId { get; }
-	public PlaylistId? PlaylistId { get; }
+	public string Data { get; }
 
-	/// <summary>The job is not started before this time. Set on a job that is another try at work that failed.</summary>
 	public DateTime? NotBefore { get; }
 
-	/// <summary>What went wrong, one each. Empty unless the job failed.</summary>
 	public IReadOnlyList<string> Errors { get; private set; } = [];
 
 	public DateTime CreatedAt { get; }
@@ -34,36 +28,25 @@ public class Job
 	public DateTime? StartedAt { get; }
 	public DateTime? FinishedAt { get; private set; }
 
-	/// <summary>What the job works on, when it works on one thing. Two jobs of a type with the same target are the same work.</summary>
-	public Guid? TargetId
+	/// <summary>A new job of the type, with its request as text. A job is usually made from its request record instead.</summary>
+	public Job(JobType jobType, string data = "{}", JobPriority priority = JobPriority.Requested) : this(jobType, priority, DateTime.UtcNow, data)
 	{
-		get { return AlbumId?.Value ?? ArtistId?.Value ?? PlaylistId?.Value; }
 	}
 
-	public Job(JobType jobType, AlbumId? albumId = null, JobPriority priority = JobPriority.Requested)
+	// A new job waiting to run. Without a base id it is the first job of its work.
+	internal Job(JobType type, JobPriority priority, DateTime now, string data, Guid? baseId = null, int attempt = 1, DateTime? notBefore = null)
 	{
-		var now = DateTime.UtcNow;
-
 		Id = Guid.CreateVersion7();
-		BaseId = Id;
-		Attempt = 1;
-		Type = jobType;
+		BaseId = baseId ?? Id;
+		Attempt = attempt;
+		Type = type;
 		Priority = priority;
-		AlbumId = albumId;
 		Status = JobStatus.Pending;
+		Data = data;
+		NotBefore = notBefore;
 
 		CreatedAt = now;
 		UpdatedAt = now;
-	}
-
-	public Job(JobType jobType, ArtistId artistId, JobPriority priority = JobPriority.Requested) : this(jobType, priority: priority)
-	{
-		ArtistId = artistId;
-	}
-
-	public Job(JobType jobType, Playlist playlist, JobPriority priority = JobPriority.Requested) : this(jobType, priority: priority)
-	{
-		PlaylistId = playlist.Id;
 	}
 
 	/// <summary>A job as it was stored.</summary>
@@ -73,7 +56,7 @@ public class Job
 		JobType type,
 		JobPriority priority,
 		JobStatus status,
-		Guid? targetId,
+		string data,
 		int attempt,
 		DateTime? notBefore,
 		IReadOnlyList<string> errors,
@@ -87,6 +70,7 @@ public class Job
 		Type = type;
 		Priority = priority;
 		Status = status;
+		Data = data;
 		Attempt = attempt;
 		NotBefore = notBefore;
 		Errors = errors;
@@ -94,33 +78,6 @@ public class Job
 		UpdatedAt = updatedAt;
 		StartedAt = startedAt;
 		FinishedAt = finishedAt;
-
-		if (targetId is not { } target)
-		{
-			return;
-		}
-
-		switch (type)
-		{
-			case JobType.SyncAlbumWithDiscography:
-				AlbumId = new AlbumId(target);
-				break;
-			case JobType.SyncArtistWithDiscography:
-				ArtistId = new ArtistId(target);
-				break;
-			case JobType.SyncPlaylist:
-				PlaylistId = new PlaylistId(target);
-				break;
-		}
-	}
-
-	/// <summary>The same work as a new job on its first attempt, asked for by someone. This job is left as it is.</summary>
-	public Job Fresh()
-	{
-		var id = Guid.CreateVersion7();
-		var now = DateTime.UtcNow;
-
-		return new Job(id, id, Type, JobPriority.Requested, JobStatus.Pending, TargetId, 1, null, [], now, now, null, null);
 	}
 
 	public void MarkAsCompleted()
@@ -132,31 +89,15 @@ public class Job
 		UpdatedAt = now;
 	}
 
-	/// <summary>
-	/// Ends the job as failed. A failure that may pass gives the job that tries the work again after a wait,
-	/// until the attempts run out. Null when the work is not tried again.
-	/// </summary>
-	public Job? Fail(IReadOnlyList<string> errors, bool mayPass, DateTime now)
+	/// <summary>Ends the job as failed. Whether the work is tried again is for <see cref="JobRetryPolicy"/> to say.</summary>
+	public void Fail(IReadOnlyList<string> errors)
 	{
-		var ended = DateTime.UtcNow;
+		var now = DateTime.UtcNow;
 
 		Status = JobStatus.Failed;
 		Errors = errors;
-		FinishedAt = ended;
-		UpdatedAt = ended;
-
-		if (!mayPass || Attempt >= JobRetryPolicy.MaxAttempts)
-		{
-			return null;
-		}
-
-		return new Job(Guid.CreateVersion7(), BaseId, Type, Priority, JobStatus.Pending, TargetId, Attempt + 1, now + JobRetryPolicy.DelayAfter(Attempt), [], ended, ended, null, null);
-	}
-
-	/// <summary>Ends a job the app stopped part way through. It counts as an attempt, so work that stops the app is not tried for ever.</summary>
-	public Job? FailAsStopped(DateTime now)
-	{
-		return Fail([StoppedError], mayPass: true, now);
+		FinishedAt = now;
+		UpdatedAt = now;
 	}
 }
 
@@ -192,27 +133,4 @@ public enum JobPriority
 
 	/// <summary>Work someone asked for and is waiting on.</summary>
 	Requested = 2
-}
-
-public static class JobRetryPolicy
-{
-	// How long to wait after the first, second, third and fourth failed attempt
-	private static readonly TimeSpan[] Delays =
-	[
-		TimeSpan.FromSeconds(30),
-		TimeSpan.FromMinutes(2),
-		TimeSpan.FromMinutes(10),
-		TimeSpan.FromHours(1),
-	];
-
-	/// <summary>A job that still cannot finish on this attempt has failed.</summary>
-	public static int MaxAttempts
-	{
-		get { return Delays.Length + 1; }
-	}
-
-	public static TimeSpan DelayAfter(int attempts)
-	{
-		return Delays[Math.Clamp(attempts, 1, Delays.Length) - 1];
-	}
 }

@@ -28,7 +28,7 @@ public class SyncArtistWithDiscographyJobHandlerTests
 		_sync.Setup(sync => sync.Run(_artistId, cts.Token))
 			.ReturnsAsync(new SyncArtistWithDiscographyResponse(artist, [], [], [], [], [], null));
 
-		await Handler().Execute(new Job(JobType.SyncArtistWithDiscography, _artistId), cts.Token);
+		await Handler().Handle(new SyncArtistWithDiscographyRequest(_artistId), cts.Token);
 
 		_sync.Verify(sync => sync.Run(_artistId, cts.Token), Times.Once);
 		VerifyLogged(LogLevel.Information, Times.Once());
@@ -42,7 +42,7 @@ public class SyncArtistWithDiscographyJobHandlerTests
 			.ReturnsAsync(Either<IList<ISyncArtistWithDiscographyError>, SyncArtistWithDiscographyResponse>.Left(
 				[new UnableToSaveArtistError("database is locked"), new UnableToFindDiscographyArtistError()]));
 
-		var exception = await Assert.ThrowsAsync<JobFailedException>(() => Handler().Execute(new Job(JobType.SyncArtistWithDiscography, _artistId), CancellationToken.None));
+		var exception = await Assert.ThrowsAsync<JobFailedException>(() => Handler().Handle(new SyncArtistWithDiscographyRequest(_artistId), CancellationToken.None));
 
 		Assert.Equal(["An artist could not be saved: database is locked", "The discography has no matching artist"], exception.Errors);
 		VerifyLogged(LogLevel.Error, Times.Exactly(2));
@@ -57,19 +57,13 @@ public class SyncArtistWithDiscographyJobHandlerTests
 	}
 
 	[Fact]
-	public async Task Fails_the_job_for_good_when_it_has_no_artist_id()
-	{
-		await Assert.ThrowsAsync<JobFailedException>(() => Handler().Execute(new Job(JobType.SyncArtistWithDiscography), CancellationToken.None));
-	}
-
-	[Fact]
 	public async Task Asks_for_the_job_to_run_again_with_the_catalogues_reason_when_something_else_changed_what_was_being_saved()
 	{
 		_sync.Setup(sync => sync.Run(_artistId, It.IsAny<CancellationToken>()))
 			.ReturnsAsync(Either<IList<ISyncArtistWithDiscographyError>, SyncArtistWithDiscographyResponse>.Left(
 				[new CatalogueConflictError("Tool was changed by something else after it was read")]));
 
-		var exception = await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(new Job(JobType.SyncArtistWithDiscography, _artistId), CancellationToken.None));
+		var exception = await Assert.ThrowsAsync<JobRetryException>(() => Handler().Handle(new SyncArtistWithDiscographyRequest(_artistId), CancellationToken.None));
 
 		Assert.Equal(["Tool was changed by something else after it was read"], exception.Errors);
 	}

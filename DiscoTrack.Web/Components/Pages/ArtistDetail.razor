@@ -103,7 +103,7 @@ else
 
 	private async Task SyncDiscography()
 	{
-		await JobStore.Enqueue(new Job(JobType.SyncArtistWithDiscography, new ArtistId(Id)), CancellationToken.None);
+		await JobStore.Enqueue(new SyncArtistWithDiscographyRequest(new ArtistId(Id)), CancellationToken.None);
 		_syncQueued = true;
 	}
 }

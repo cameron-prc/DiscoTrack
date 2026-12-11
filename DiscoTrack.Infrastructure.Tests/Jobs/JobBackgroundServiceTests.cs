@@ -22,7 +22,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 
 	private readonly TestDatabase _db = new();
 	private readonly FakeTimeProvider _time = new(Now);
-	private readonly Channel<IJobHandler> _executed = Channel.CreateUnbounded<IJobHandler>();
+	private readonly Channel<object> _executed = Channel.CreateUnbounded<object>();
 	private readonly Channel<JobType> _otherExecuted = Channel.CreateUnbounded<JobType>();
 	private readonly Mock<IJobScheduler> _scheduler = new();
 	private readonly ServiceProvider _provider;
@@ -130,7 +130,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		await _service.StartAsync(CancellationToken.None);
 		var stopped = await WaitFor(job, JobStatus.Failed);
 		_time.Advance(JobRetryPolicy.DelayAfter(1));
-		await _store.Enqueue(new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk), CancellationToken.None);
+		await _store.Enqueue(new SyncListenHistoryRequest(), JobPriority.Bulk, CancellationToken.None);
 		await WaitForRun(job, 2, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
 
@@ -146,7 +146,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		await _store.Enqueue(firstJob, CancellationToken.None);
 		var first = await Next(_executed.Reader);
 		await WaitFor(firstJob, JobStatus.Completed);
-		await _store.Enqueue(new Job(JobType.SyncLibrary), CancellationToken.None);
+		await _store.Enqueue(new SyncLibraryRequest(), CancellationToken.None);
 		var second = await Next(_executed.Reader);
 		await _service.StopAsync(CancellationToken.None);
 
@@ -183,7 +183,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		var failed = await WaitFor(job, JobStatus.Failed);
 		_handlerThrows = null;
 		_time.Advance(JobRetryPolicy.DelayAfter(1));
-		await _store.Enqueue(new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk), CancellationToken.None);
+		await _store.Enqueue(new SyncListenHistoryRequest(), JobPriority.Bulk, CancellationToken.None);
 		var completed = await WaitForRun(job, 2, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
 
@@ -200,13 +200,13 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		await _service.StartAsync(CancellationToken.None);
 
 		await _store.Enqueue(paused, CancellationToken.None);
-		await _store.Enqueue(new Job(JobType.SyncLibrary, priority: JobPriority.Bulk), CancellationToken.None);
+		await _store.Enqueue(new SyncLibraryRequest(), JobPriority.Bulk, CancellationToken.None);
 
 		await Next(_executed.Reader);
 		Assert.Equal(JobStatus.Pending, (await Stored(paused)).Status);
 
 		_time.Advance(TimeSpan.FromMinutes(5));
-		await _store.Enqueue(new Job(JobType.SyncPlaylists, priority: JobPriority.Bulk), CancellationToken.None);
+		await _store.Enqueue(new SyncPlaylistsRequest(), JobPriority.Bulk, CancellationToken.None);
 		await WaitFor(paused, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
 	}
@@ -222,7 +222,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		await _store.Enqueue(running, CancellationToken.None);
 		await Next(_executed.Reader);
 		await _store.Enqueue(sameWorker, CancellationToken.None);
-		await _store.Enqueue(new Job(JobType.SyncListenHistory), CancellationToken.None);
+		await _store.Enqueue(new SyncListenHistoryRequest(), CancellationToken.None);
 
 		Assert.Equal(JobType.SyncListenHistory, await Next(_otherExecuted.Reader));
 		Assert.Equal(JobStatus.Running, (await Stored(running)).Status);
@@ -306,10 +306,14 @@ public sealed class JobBackgroundServiceTests : IDisposable
 			.AddSingleton<TimeProvider>(_time)
 			.AddSqliteJobStore()
 			.AddJobWorkers()
-			.AddKeyedScoped(JobType.SyncLibrary, (_, _) => MockHandler())
-			.AddKeyedScoped(JobType.SyncListenHistory, (_, _) => MockListenHistoryHandler())
-			.AddKeyedScoped(JobType.SyncPlaylists, (_, _) => Mock.Of<IJobHandler>())
-			.AddKeyedScoped(JobType.TrimJobHistory, (_, _) => Mock.Of<IJobHandler>())
+			.AddJob<SyncLibraryRequest>(JobWorkerName.Local)
+			.AddScoped(_ => MockHandler())
+			.AddJob<SyncListenHistoryRequest>(JobWorkerName.Spotify)
+			.AddScoped(_ => MockListenHistoryHandler())
+			.AddJob<SyncPlaylistsRequest>(JobWorkerName.Spotify)
+			.AddScoped(_ => Mock.Of<IJobHandler<SyncPlaylistsRequest>>())
+			.AddJob<TrimJobHistoryRequest>(JobWorkerName.Local)
+			.AddScoped(_ => Mock.Of<IJobHandler<TrimJobHistoryRequest>>())
 			.AddScoped<IJobRunner, JobRunner>()
 			.AddSingleton(_scheduler.Object)
 			.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
@@ -332,26 +336,26 @@ public sealed class JobBackgroundServiceTests : IDisposable
 			.Build();
 	}
 
-	private IJobHandler MockHandler()
+	private IJobHandler<SyncLibraryRequest> MockHandler()
 	{
-		var handler = new Mock<IJobHandler>();
+		var handler = new Mock<IJobHandler<SyncLibraryRequest>>();
 		handler
-			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
-			.Returns((Job _, CancellationToken ct) => Execute(handler.Object, ct));
+			.Setup(h => h.Handle(It.IsAny<SyncLibraryRequest>(), It.IsAny<CancellationToken>()))
+			.Returns((SyncLibraryRequest _, CancellationToken ct) => Execute(handler.Object, ct));
 		return handler.Object;
 	}
 
-	private IJobHandler MockListenHistoryHandler()
+	private IJobHandler<SyncListenHistoryRequest> MockListenHistoryHandler()
 	{
-		var handler = new Mock<IJobHandler>();
+		var handler = new Mock<IJobHandler<SyncListenHistoryRequest>>();
 		handler
-			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
+			.Setup(h => h.Handle(It.IsAny<SyncListenHistoryRequest>(), It.IsAny<CancellationToken>()))
 			.Callback(() => _otherExecuted.Writer.TryWrite(JobType.SyncListenHistory))
 			.Returns(Task.CompletedTask);
 		return handler.Object;
 	}
 
-	private Task Execute(IJobHandler handler, CancellationToken ct)
+	private Task Execute(object handler, CancellationToken ct)
 	{
 		_executed.Writer.TryWrite(handler);
 		if (_handlerThrows is not null)

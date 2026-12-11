@@ -116,6 +116,6 @@ else
 
 	private async Task SyncPlaylist()
 	{
-		await JobStore.Enqueue(new Job(JobType.SyncPlaylist, _playlist!), CancellationToken.None);
+		await JobStore.Enqueue(new SyncPlaylistRequest(_playlist!.Id), CancellationToken.None);
 	}
 }

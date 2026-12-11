@@ -25,7 +25,7 @@ public class DependencyInjectionTests
 		using var scope = BuildProvider().CreateScope();
 
 		var runner = scope.ServiceProvider.GetRequiredService<IJobRunner>();
-		var handler = scope.ServiceProvider.GetRequiredKeyedService<IJobHandler>(JobType.SyncLibrary);
+		var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<SyncLibraryRequest>>();
 
 		Assert.IsType<JobRunner>(runner);
 		Assert.IsType<SyncLibraryJobHandler>(handler);
@@ -36,7 +36,7 @@ public class DependencyInjectionTests
 	{
 		using var scope = BuildProvider().CreateScope();
 
-		var handler = scope.ServiceProvider.GetRequiredKeyedService<IJobHandler>(JobType.SyncAlbumWithDiscography);
+		var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<SyncAlbumWithDiscographyRequest>>();
 
 		Assert.IsType<SyncAlbumWithDiscographyJobHandler>(handler);
 	}
@@ -56,7 +56,7 @@ public class DependencyInjectionTests
 	{
 		using var scope = BuildProvider().CreateScope();
 
-		var handler = scope.ServiceProvider.GetRequiredKeyedService<IJobHandler>(JobType.SyncArtistWithDiscography);
+		var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<SyncArtistWithDiscographyRequest>>();
 		var resolver = scope.ServiceProvider.GetRequiredService<IDiscographyArtistResolver>();
 
 		Assert.IsType<SyncArtistWithDiscographyJobHandler>(handler);
@@ -68,8 +68,8 @@ public class DependencyInjectionTests
 	{
 		using var scope = BuildProvider().CreateScope();
 
-		var handler = scope.ServiceProvider.GetRequiredKeyedService<IJobHandler>(JobType.SyncAllArtistsWithDiscography);
-		var dueHandler = scope.ServiceProvider.GetRequiredKeyedService<IJobHandler>(JobType.SyncDueArtistsWithDiscography);
+		var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<SyncAllArtistsWithDiscographyRequest>>();
+		var dueHandler = scope.ServiceProvider.GetRequiredService<IJobHandler<SyncDueArtistsWithDiscographyRequest>>();
 
 		Assert.IsType<SyncAllArtistsWithDiscographyJobHandler>(handler);
 		Assert.IsType<SyncAllArtistsWithDiscographyJobHandler>(dueHandler);
@@ -80,7 +80,7 @@ public class DependencyInjectionTests
 	{
 		using var scope = BuildProvider().CreateScope();
 
-		var handler = scope.ServiceProvider.GetRequiredKeyedService<IJobHandler>(JobType.SyncListenHistory);
+		var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<SyncListenHistoryRequest>>();
 		var service = scope.ServiceProvider.GetRequiredService<ISyncListenHistoryService>();
 
 		Assert.IsType<SyncListenHistoryJobHandler>(handler);
@@ -93,8 +93,8 @@ public class DependencyInjectionTests
 	{
 		using var scope = BuildProvider().CreateScope();
 
-		Assert.IsType<SyncPlaylistsJobHandler>(scope.ServiceProvider.GetRequiredKeyedService<IJobHandler>(JobType.SyncPlaylists));
-		Assert.IsType<SyncPlaylistJobHandler>(scope.ServiceProvider.GetRequiredKeyedService<IJobHandler>(JobType.SyncPlaylist));
+		Assert.IsType<SyncPlaylistsJobHandler>(scope.ServiceProvider.GetRequiredService<IJobHandler<SyncPlaylistsRequest>>());
+		Assert.IsType<SyncPlaylistJobHandler>(scope.ServiceProvider.GetRequiredService<IJobHandler<SyncPlaylistRequest>>());
 		Assert.IsType<SyncPlaylistsService>(scope.ServiceProvider.GetRequiredService<ISyncPlaylistsService>());
 		Assert.IsType<ImportPlaylistService>(scope.ServiceProvider.GetRequiredService<IImportPlaylistService>());
 		Assert.IsType<AddPlaylistService>(scope.ServiceProvider.GetRequiredService<IAddPlaylistService>());
@@ -114,7 +114,7 @@ public class DependencyInjectionTests
 	{
 		using var scope = BuildProvider().CreateScope();
 
-		Assert.IsType<TrimJobHistoryJobHandler>(scope.ServiceProvider.GetRequiredKeyedService<IJobHandler>(JobType.TrimJobHistory));
+		Assert.IsType<TrimJobHistoryJobHandler>(scope.ServiceProvider.GetRequiredService<IJobHandler<TrimJobHistoryRequest>>());
 		Assert.Equal((TimeSpan.FromHours(2), TimeSpan.FromDays(30)), (scope.ServiceProvider.GetRequiredService<JobSettings>().TimeLimit, scope.ServiceProvider.GetRequiredService<JobSettings>().KeepHistoryFor));
 	}
 
@@ -151,10 +151,10 @@ public class DependencyInjectionTests
 	}
 
 	[Fact]
-	public void AddJobs_registers_a_handler_for_every_job_type()
+	public void AddJobs_registers_every_job_type_once()
 	{
 		using var scope = BuildProvider().CreateScope();
 
-		Assert.All(Enum.GetValues<JobType>(), type => Assert.NotNull(scope.ServiceProvider.GetKeyedService<IJobHandler>(type)));
+		Assert.Equal(Enum.GetValues<JobType>().Order(), scope.ServiceProvider.GetServices<JobRegistration>().Select(registration => registration.Type).Order());
 	}
 }

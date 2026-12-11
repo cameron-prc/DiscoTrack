@@ -4,9 +4,9 @@ using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Jobs.JobHandlers;
 
-public class SyncListenHistoryJobHandler(ISyncListenHistoryService syncListenHistory, IResolveProviderTracksService resolveProviderTracks, ILogger<SyncListenHistoryJobHandler> logger) : IJobHandler
+public class SyncListenHistoryJobHandler(ISyncListenHistoryService syncListenHistory, IResolveProviderTracksService resolveProviderTracks, ILogger<SyncListenHistoryJobHandler> logger) : IJobHandler<SyncListenHistoryRequest>
 {
-	public async Task Execute(Job job, CancellationToken cancellationToken)
+	public async Task Handle(SyncListenHistoryRequest request, CancellationToken cancellationToken)
 	{
 		var result = await syncListenHistory.Run(cancellationToken);
 
@@ -62,3 +62,7 @@ public class SyncListenHistoryJobHandler(ISyncListenHistoryService syncListenHis
 		};
 	}
 }
+
+/// <summary>A sync of the listen history from its providers.</summary>
+[Job(JobType.SyncListenHistory)]
+public record SyncListenHistoryRequest;

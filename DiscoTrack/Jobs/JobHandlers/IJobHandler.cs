@@ -1,7 +1,8 @@
 namespace DiscoTrack.Jobs.JobHandlers;
 
-/// <summary>Does the work of a job. Registered under each job type it handles.</summary>
-public interface IJobHandler
+/// <summary>Does the work of one type of job, which it is given as the job's request.</summary>
+public interface IJobHandler<TRequest>
+	where TRequest : notnull
 {
-	Task Execute(Job job, CancellationToken ct);
+	Task Handle(TRequest request, CancellationToken ct);
 }

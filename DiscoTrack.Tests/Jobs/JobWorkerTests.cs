@@ -1,4 +1,6 @@
 using DiscoTrack.Jobs;
+using DiscoTrack.Jobs.JobHandlers;
+using DiscoTrack.Playlists;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -60,8 +62,8 @@ public sealed class JobWorkerTests : IDisposable
 	[Fact]
 	public async Task Runs_the_jobs_of_its_own_types_one_after_another_then_sleeps()
 	{
-		var first = new Job(JobType.SyncListenHistory);
-		var second = new Job(JobType.SyncPlaylist);
+		Job first = new Job(JobType.SyncListenHistory);
+		Job second = new SyncPlaylistRequest(PlaylistId.New()).ToJob();
 		_jobStore.SetupSequence(store => store.TakeNext(Types, Now.UtcDateTime, It.IsAny<CancellationToken>()))
 			.ReturnsAsync(first)
 			.ReturnsAsync(second)
@@ -130,12 +132,12 @@ public sealed class JobWorkerTests : IDisposable
 	}
 
 	[Fact]
-	public void AddJobWorkers_puts_every_job_type_in_exactly_one_worker()
+	public void AddJobs_puts_every_job_type_in_exactly_one_worker()
 	{
 		using var provider = new ServiceCollection()
 			.AddSingleton(_jobStore.Object)
 			.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
-			.AddJobWorkers()
+			.AddJobs()
 			.BuildServiceProvider();
 
 		var workers = provider.GetServices<IJobWorker>().ToList();

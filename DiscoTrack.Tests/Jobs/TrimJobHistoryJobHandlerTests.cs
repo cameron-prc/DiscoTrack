@@ -28,7 +28,7 @@ public class TrimJobHistoryJobHandlerTests
 	{
 		using var cts = new CancellationTokenSource();
 
-		await Handler().Execute(new Job(JobType.TrimJobHistory), cts.Token);
+		await Handler().Handle(new TrimJobHistoryRequest(), cts.Token);
 
 		_jobStore.Verify(store => store.RemoveEndedBefore(Now.UtcDateTime.AddDays(-30), cts.Token), Times.Once);
 	}
@@ -38,7 +38,7 @@ public class TrimJobHistoryJobHandlerTests
 	{
 		_settings.KeepHistoryFor = TimeSpan.Zero;
 
-		await Handler().Execute(new Job(JobType.TrimJobHistory), CancellationToken.None);
+		await Handler().Handle(new TrimJobHistoryRequest(), CancellationToken.None);
 
 		_jobStore.Verify(store => store.RemoveEndedBefore(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
 	}
@@ -49,6 +49,6 @@ public class TrimJobHistoryJobHandlerTests
 		_jobStore.Setup(store => store.RemoveEndedBefore(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
 			.ThrowsAsync(new InvalidOperationException("database is locked"));
 
-		await Assert.ThrowsAsync<InvalidOperationException>(() => Handler().Execute(new Job(JobType.TrimJobHistory), CancellationToken.None));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => Handler().Handle(new TrimJobHistoryRequest(), CancellationToken.None));
 	}
 }

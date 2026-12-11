@@ -10,14 +10,14 @@ namespace DiscoTrack.Infrastructure.Jobs;
 
 public sealed class SqliteJobStore(IOptions<SqliteOptions> options) : IJobStore
 {
-	private const string Columns = "Id, BaseId, Type, Priority, Status, Target, Attempt, NotBefore, Errors, CreatedAt, UpdatedAt, StartedAt, FinishedAt";
+	private const string Columns = "Id, BaseId, Type, Priority, Status, Data, Attempt, NotBefore, Errors, CreatedAt, UpdatedAt, StartedAt, FinishedAt";
 
 	// The same work already pending or running is not queued twice. The job in place takes the higher priority,
 	// and stops waiting when the new request outranks it.
 	private const string InsertJob = $"""
 		INSERT INTO Jobs ({Columns})
-		VALUES (@Id, @BaseId, @Type, @Priority, @Status, @Target, @Attempt, @NotBefore, @Errors, @CreatedAt, @UpdatedAt, @StartedAt, @FinishedAt)
-		ON CONFLICT (Type, Target) WHERE Status IN ('Pending', 'Running') DO UPDATE SET
+		VALUES (@Id, @BaseId, @Type, @Priority, @Status, @Data, @Attempt, @NotBefore, @Errors, @CreatedAt, @UpdatedAt, @StartedAt, @FinishedAt)
+		ON CONFLICT (Type, Data) WHERE Status IN ('Pending', 'Running') DO UPDATE SET
 			NotBefore = CASE WHEN excluded.Priority > Priority THEN NULL ELSE NotBefore END,
 			Priority = MAX(Priority, excluded.Priority)
 		""";
@@ -27,7 +27,7 @@ public sealed class SqliteJobStore(IOptions<SqliteOptions> options) : IJobStore
 	private const string InsertRetry = $"""
 		INSERT INTO Jobs ({Columns})
 		VALUES (@Id, @BaseId, @Type, (SELECT Priority FROM Jobs WHERE BaseId = @BaseId AND Attempt = @Attempt - 1),
-			@Status, @Target, @Attempt, @NotBefore, @Errors, @CreatedAt, @UpdatedAt, @StartedAt, @FinishedAt)
+			@Status, @Data, @Attempt, @NotBefore, @Errors, @CreatedAt, @UpdatedAt, @StartedAt, @FinishedAt)
 		""";
 
 	private const string TakeNextJob = $"""
@@ -72,14 +72,17 @@ public sealed class SqliteJobStore(IOptions<SqliteOptions> options) : IJobStore
 		SELECT {Columns} FROM Jobs AS failed
 		WHERE Status = 'Failed' AND NOT EXISTS (
 			SELECT 1 FROM Jobs AS newer
-			WHERE newer.Type = failed.Type AND newer.Target = failed.Target AND newer.CreatedAt > failed.CreatedAt)
+			WHERE newer.Type = failed.Type AND newer.Data = failed.Data AND newer.CreatedAt > failed.CreatedAt)
 		ORDER BY FinishedAt DESC, Id DESC
 		LIMIT @Limit
 		""";
 
+	// What is stored for a job whose request has no fields
+	private const string NoData = "{}";
+
 	private const string SelectRecentlyCompleted = $"""
 		SELECT {Columns} FROM Jobs
-		WHERE Status = 'Completed' AND Target = ''
+		WHERE Status = 'Completed' AND Data = '{NoData}'
 		ORDER BY FinishedAt DESC, Id DESC
 		LIMIT @Limit
 		""";
@@ -316,7 +319,7 @@ public sealed class SqliteJobStore(IOptions<SqliteOptions> options) : IJobStore
 			Type = job.Type.ToString(),
 			Priority = (int)job.Priority,
 			Status = job.Status.ToString(),
-			Target = job.TargetId?.ToString() ?? "",
+			Data = job.Data,
 			Attempt = job.Attempt,
 			NotBefore = job.NotBefore is { } notBefore ? Format(notBefore) : null,
 			Errors = JsonSerializer.Serialize(job.Errors),
@@ -335,7 +338,7 @@ public sealed class SqliteJobStore(IOptions<SqliteOptions> options) : IJobStore
 			Enum.Parse<JobType>(row.Type),
 			(JobPriority)row.Priority,
 			Enum.Parse<JobStatus>(row.Status),
-			row.Target.Length == 0 ? null : Guid.Parse(row.Target),
+			row.Data,
 			row.Attempt,
 			row.NotBefore is null ? null : Parse(row.NotBefore),
 			JsonSerializer.Deserialize<List<string>>(row.Errors) ?? [],
@@ -375,7 +378,7 @@ public sealed class SqliteJobStore(IOptions<SqliteOptions> options) : IJobStore
 		public string Type { get; init; } = "";
 		public int Priority { get; init; }
 		public string Status { get; init; } = "";
-		public string Target { get; init; } = "";
+		public string Data { get; init; } = "";
 		public int Attempt { get; init; }
 		public string? NotBefore { get; init; }
 		public string Errors { get; init; } = "[]";

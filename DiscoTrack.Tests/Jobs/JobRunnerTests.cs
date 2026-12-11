@@ -10,8 +10,8 @@ public class JobRunnerTests
 {
 	private static readonly DateTimeOffset Now = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
 
-	private readonly Mock<IJobHandler> _handler = new();
-	private readonly Mock<IJobHandler> _listenHistoryHandler = new();
+	private readonly Mock<IJobHandler<SyncLibraryRequest>> _handler = new();
+	private readonly Mock<IJobHandler<SyncListenHistoryRequest>> _listenHistoryHandler = new();
 	private readonly Mock<IJobStore> _jobStore = new();
 	private readonly Mock<TimeProvider> _time = new();
 	private readonly JobSettings _settings = new() { TimeLimit = TimeSpan.Zero };
@@ -28,11 +28,13 @@ public class JobRunnerTests
 	private JobRunner Runner()
 	{
 		var handlers = new ServiceCollection()
-			.AddKeyedSingleton(JobType.SyncLibrary, _handler.Object)
-			.AddKeyedSingleton(JobType.SyncListenHistory, _listenHistoryHandler.Object)
+			.AddJob<SyncLibraryRequest>(JobWorkerName.Local)
+			.AddSingleton(_handler.Object)
+			.AddJob<SyncListenHistoryRequest>(JobWorkerName.Spotify)
+			.AddSingleton(_listenHistoryHandler.Object)
 			.BuildServiceProvider();
 
-		return new JobRunner(handlers, _jobStore.Object, _settings, _time.Object, NullLogger<JobRunner>.Instance);
+		return new JobRunner(handlers, handlers.GetServices<JobRegistration>(), _jobStore.Object, _settings, _time.Object, NullLogger<JobRunner>.Instance);
 	}
 
 	// A job as the store hands it out
@@ -41,13 +43,13 @@ public class JobRunnerTests
 		var id = Guid.CreateVersion7();
 		var startedAt = Now.UtcDateTime;
 
-		return new Job(id, id, type, JobPriority.Requested, JobStatus.Running, null, attempt, null, [], startedAt, startedAt, startedAt, null);
+		return new Job(id, id, type, JobPriority.Requested, JobStatus.Running, "{}", attempt, null, [], startedAt, startedAt, startedAt, null);
 	}
 
 	private void HandlerThrows(Exception exception)
 	{
 		_handler
-			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
+			.Setup(h => h.Handle(It.IsAny<SyncLibraryRequest>(), It.IsAny<CancellationToken>()))
 			.ThrowsAsync(exception);
 	}
 
@@ -59,8 +61,8 @@ public class JobRunnerTests
 
 		await Runner().Run(job, cts.Token);
 
-		_listenHistoryHandler.Verify(h => h.Execute(job, cts.Token), Times.Once);
-		_handler.Verify(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()), Times.Never);
+		_listenHistoryHandler.Verify(h => h.Handle(new SyncListenHistoryRequest(), cts.Token), Times.Once);
+		_handler.Verify(h => h.Handle(It.IsAny<SyncLibraryRequest>(), It.IsAny<CancellationToken>()), Times.Never);
 	}
 
 	[Fact]
@@ -163,7 +165,7 @@ public class JobRunnerTests
 		var job = Started();
 		using var cts = new CancellationTokenSource();
 		_handler
-			.Setup(h => h.Execute(job, cts.Token))
+			.Setup(h => h.Handle(It.IsAny<SyncLibraryRequest>(), cts.Token))
 			.Callback(cts.Cancel)
 			.ThrowsAsync(new OperationCanceledException(cts.Token));
 
@@ -183,8 +185,8 @@ public class JobRunnerTests
 		var job = Started();
 		_settings.TimeLimit = TimeSpan.FromMilliseconds(50);
 		_handler
-			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
-			.Returns((Job _, CancellationToken ct) => Task.Delay(Timeout.Infinite, ct));
+			.Setup(h => h.Handle(It.IsAny<SyncLibraryRequest>(), It.IsAny<CancellationToken>()))
+			.Returns((SyncLibraryRequest _, CancellationToken ct) => Task.Delay(Timeout.Infinite, ct));
 
 		await Runner().Run(job, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -213,8 +215,8 @@ public class JobRunnerTests
 		using var cts = new CancellationTokenSource();
 		_settings.TimeLimit = TimeSpan.FromMinutes(1);
 		_handler
-			.Setup(h => h.Execute(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
-			.Returns((Job _, CancellationToken ct) =>
+			.Setup(h => h.Handle(It.IsAny<SyncLibraryRequest>(), It.IsAny<CancellationToken>()))
+			.Returns((SyncLibraryRequest _, CancellationToken ct) =>
 			{
 				cts.Cancel();
 

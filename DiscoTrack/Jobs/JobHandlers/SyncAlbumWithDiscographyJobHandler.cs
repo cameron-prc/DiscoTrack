@@ -1,17 +1,15 @@
+using DiscoTrack.Albums;
 using DiscoTrack.Catalogue;
 using DiscoTrack.Discography.SyncAlbumWithDiscography;
 using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Jobs.JobHandlers;
 
-public class SyncAlbumWithDiscographyJobHandler(ISyncAlbumWithDiscographyService syncAlbumWithDiscography, ILogger<SyncAlbumWithDiscographyJobHandler> logger) : IJobHandler
+public class SyncAlbumWithDiscographyJobHandler(ISyncAlbumWithDiscographyService syncAlbumWithDiscography, ILogger<SyncAlbumWithDiscographyJobHandler> logger) : IJobHandler<SyncAlbumWithDiscographyRequest>
 {
-	public async Task Execute(Job job, CancellationToken cancellationToken)
+	public async Task Handle(SyncAlbumWithDiscographyRequest request, CancellationToken cancellationToken)
 	{
-		if (job.AlbumId is not { } albumId)
-		{
-			throw new JobFailedException($"{job.Type} job {job.Id} has no album id");
-		}
+		var albumId = request.AlbumId;
 
 		var result = await syncAlbumWithDiscography.Run(albumId, cancellationToken);
 
@@ -68,3 +66,7 @@ public class SyncAlbumWithDiscographyJobHandler(ISyncAlbumWithDiscographyService
 		};
 	}
 }
+
+/// <summary>A sync of one album with the discography.</summary>
+[Job(JobType.SyncAlbumWithDiscography)]
+public record SyncAlbumWithDiscographyRequest(AlbumId AlbumId);

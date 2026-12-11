@@ -1,6 +1,7 @@
 using DiscoTrack.Artists;
 using DiscoTrack.ExternalIds;
 using DiscoTrack.Jobs;
+using DiscoTrack.Jobs.JobHandlers;
 using DiscoTrack.Playlists;
 
 namespace DiscoTrack.Tests.Jobs;
@@ -10,11 +11,11 @@ public class JobTests
 	private static readonly DateTime Now = new(2026, 12, 4, 9, 0, 0, DateTimeKind.Utc);
 
 	// A job as the store hands it out
-	private static Job Running(int attempt = 1)
+	private static Job Running(JobType type = JobType.SyncLibrary, string data = "{}", int attempt = 1, Guid? baseId = null)
 	{
 		var id = Guid.CreateVersion7();
 
-		return new Job(id, attempt == 1 ? id : Guid.CreateVersion7(), JobType.SyncLibrary, JobPriority.Bulk, JobStatus.Running, null, attempt, null, [], Now, Now, Now, null);
+		return new Job(id, baseId ?? (attempt == 1 ? id : Guid.CreateVersion7()), type, JobPriority.Bulk, JobStatus.Running, data, attempt, null, [], Now, Now, Now, null);
 	}
 
 	[Fact]
@@ -31,15 +32,73 @@ public class JobTests
 	}
 
 	[Fact]
-	public void A_job_for_an_artist_holds_the_artist_id_and_no_album_id()
+	public void A_job_made_from_a_request_is_of_the_requests_type_and_gives_the_request_back()
 	{
 		var artistId = ArtistId.New();
 
-		var job = new Job(JobType.SyncArtistWithDiscography, artistId);
+		var job = new SyncArtistWithDiscographyRequest(artistId).ToJob();
 
-		Assert.Equal(artistId, job.ArtistId);
-		Assert.Null(job.AlbumId);
+		Assert.Equal(JobType.SyncArtistWithDiscography, job.Type);
+		Assert.Equal(new SyncArtistWithDiscographyRequest(artistId), job.Request<SyncArtistWithDiscographyRequest>());
 		Assert.Equal(JobStatus.Pending, job.Status);
+	}
+
+	[Fact]
+	public void A_job_made_from_a_request_with_no_fields_holds_an_empty_object_and_gives_the_request_back()
+	{
+		var job = new SyncLibraryRequest().ToJob(JobPriority.Scheduled);
+
+		Assert.Equal((JobType.SyncLibrary, JobPriority.Scheduled), (job.Type, job.Priority));
+		Assert.Equal("{}", job.Data);
+		Assert.Equal(new Job(JobType.SyncLibrary).Data, job.Data);
+		Assert.Equal(new SyncLibraryRequest(), job.Request<SyncLibraryRequest>());
+		Assert.Equal(new SyncLibraryRequest(), new Job(JobType.SyncLibrary).Request<SyncLibraryRequest>());
+	}
+
+	[Fact]
+	public void Two_jobs_made_from_equal_requests_hold_the_same_data_and_jobs_made_from_other_requests_do_not()
+	{
+		var artistId = ArtistId.New();
+
+		Assert.Equal(new SyncArtistWithDiscographyRequest(artistId).ToJob().Data, new SyncArtistWithDiscographyRequest(artistId).ToJob().Data);
+		Assert.NotEqual(new SyncArtistWithDiscographyRequest(artistId).ToJob().Data, new SyncArtistWithDiscographyRequest(ArtistId.New()).ToJob().Data);
+	}
+
+	[Fact]
+	public void Reading_a_job_as_the_request_of_another_type_of_job_fails_the_job()
+	{
+		var job = new SyncArtistWithDiscographyRequest(ArtistId.New()).ToJob();
+
+		Assert.Throws<JobFailedException>(() => job.Request<SyncPlaylistRequest>());
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("{}")]
+	[InlineData("null")]
+	[InlineData("not json")]
+	public void Reading_a_request_that_is_missing_a_field_or_cannot_be_read_fails_the_job(string data)
+	{
+		var job = Running(JobType.SyncArtistWithDiscography, data);
+
+		var exception = Assert.Throws<JobFailedException>(() => job.Request<SyncArtistWithDiscographyRequest>());
+		Assert.IsNotType<JobRetryException>(exception);
+	}
+
+	[Fact]
+	public void Something_not_marked_as_a_job_cannot_be_made_into_one()
+	{
+		Assert.Throws<InvalidOperationException>(() => "sync everything".ToJob());
+	}
+
+	[Fact]
+	public void Every_job_type_has_one_request_record()
+	{
+		var types = typeof(Job).Assembly.GetTypes()
+			.SelectMany(type => type.GetCustomAttributes(typeof(JobAttribute), false).Cast<JobAttribute>())
+			.Select(job => job.Type);
+
+		Assert.Equal(Enum.GetValues<JobType>().Order(), types.Order());
 	}
 
 	[Fact]
@@ -57,32 +116,33 @@ public class JobTests
 		Assert.Equal((job.Id, 1), (job.BaseId, job.Attempt));
 		Assert.Null(job.NotBefore);
 		Assert.Empty(job.Errors);
-		Assert.Null(job.TargetId);
+		Assert.Equal("{}", job.Data);
 	}
 
 	[Fact]
-	public void A_job_for_a_playlist_targets_the_playlist()
+	public void A_job_made_from_a_request_takes_the_priority_given()
 	{
 		var youTube = new Playlist { ExternalId = new YouTubePlaylistId("PLexampleRoadTrip0001"), Name = "Videos" };
 
-		var job = new Job(JobType.SyncPlaylist, youTube, JobPriority.Bulk);
+		var job = new SyncPlaylistRequest(youTube.Id).ToJob(JobPriority.Bulk);
 
-		Assert.Equal(youTube.Id, job.PlaylistId);
-		Assert.Equal(youTube.Id.Value, job.TargetId);
+		Assert.Equal(youTube.Id, job.Request<SyncPlaylistRequest>().PlaylistId);
 		Assert.Equal(JobPriority.Bulk, job.Priority);
 	}
 
 	[Fact]
-	public void A_failure_that_may_pass_ends_the_job_and_gives_the_next_try_at_the_same_work()
+	public void Failing_ends_the_job_and_the_next_try_is_a_new_job_for_the_same_work()
 	{
 		var job = Running();
 
-		var retry = job.Fail(["not connected"], mayPass: true, Now);
+		job.Fail(["not connected"]);
+
+		var retry = JobRetryPolicy.Retry(job, Now);
 
 		Assert.Equal(JobStatus.Failed, job.Status);
 		Assert.Equal(["not connected"], job.Errors);
 		Assert.NotNull(job.FinishedAt);
-		Assert.NotNull(retry);
+		Assert.True(JobRetryPolicy.CanRetry(job));
 		Assert.NotEqual(job.Id, retry.Id);
 		Assert.Equal((job.BaseId, 2, JobStatus.Pending), (retry.BaseId, retry.Attempt, retry.Status));
 		Assert.Equal((job.Type, job.Priority), (retry.Type, retry.Priority));
@@ -92,61 +152,65 @@ public class JobTests
 	}
 
 	[Fact]
-	public void The_next_try_works_on_the_same_thing_and_keeps_the_base_id_of_the_first()
+	public void The_next_try_is_the_same_work_and_keeps_the_base_id_of_the_first()
 	{
 		var artistId = ArtistId.New();
 		var baseId = Guid.CreateVersion7();
-		var job = new Job(Guid.CreateVersion7(), baseId, JobType.SyncArtistWithDiscography, JobPriority.Bulk, JobStatus.Running, artistId.Value, 3, Now, [], Now, Now, Now, null);
+		var job = Running(JobType.SyncArtistWithDiscography, new SyncArtistWithDiscographyRequest(artistId).ToJob().Data, attempt: 3, baseId);
 
-		var retry = job.Fail(["not connected"], mayPass: true, Now);
+		job.Fail(["not connected"]);
 
-		Assert.NotNull(retry);
-		Assert.Equal((baseId, 4, (ArtistId?)artistId), (retry.BaseId, retry.Attempt, retry.ArtistId));
+		var retry = JobRetryPolicy.Retry(job, Now);
+
+		Assert.Equal((baseId, 4, artistId), (retry.BaseId, retry.Attempt, retry.Request<SyncArtistWithDiscographyRequest>().ArtistId));
 	}
 
 	[Fact]
 	public void The_wait_grows_with_each_failed_attempt()
 	{
-		var first = Running(attempt: 1).Fail(["not connected"], mayPass: true, Now);
-		var second = Running(attempt: 2).Fail(["not connected"], mayPass: true, Now);
+		var firstAttempt = Running(attempt: 1);
+		var secondAttempt = Running(attempt: 2);
+		firstAttempt.Fail(["not connected"]);
+		secondAttempt.Fail(["not connected"]);
 
-		Assert.True(second!.NotBefore > first!.NotBefore);
+		Assert.True(JobRetryPolicy.Retry(secondAttempt, Now).NotBefore > JobRetryPolicy.Retry(firstAttempt, Now).NotBefore);
 	}
 
 	[Fact]
-	public void A_failure_that_may_pass_is_not_tried_again_once_the_attempts_have_run_out()
+	public void A_failed_job_cannot_be_retried_once_the_attempts_have_run_out()
 	{
 		var job = Running(attempt: JobRetryPolicy.MaxAttempts);
 
-		var retry = job.Fail(["not connected"], mayPass: true, Now);
+		job.Fail(["not connected"]);
 
-		Assert.Null(retry);
+		Assert.False(JobRetryPolicy.CanRetry(job));
+		Assert.Throws<InvalidOperationException>(() => JobRetryPolicy.Retry(job, Now));
 		Assert.Equal(JobStatus.Failed, job.Status);
 	}
 
 	[Fact]
-	public void A_failure_that_will_not_pass_is_not_tried_again_and_keeps_every_error()
+	public void A_job_that_has_not_failed_cannot_be_retried()
+	{
+		var running = Running();
+		var completed = Running();
+		completed.MarkAsCompleted();
+
+		Assert.All([new Job(JobType.SyncLibrary), running, completed], job =>
+		{
+			Assert.False(JobRetryPolicy.CanRetry(job));
+			Assert.Throws<InvalidOperationException>(() => JobRetryPolicy.Retry(job, Now));
+		});
+	}
+
+	[Fact]
+	public void Failing_keeps_every_error()
 	{
 		var job = Running();
 
-		var retry = job.Fail(["The artist is not in the catalogue", "An album could not be saved"], mayPass: false, Now);
+		job.Fail(["The artist is not in the catalogue", "An album could not be saved"]);
 
-		Assert.Null(retry);
 		Assert.Equal(JobStatus.Failed, job.Status);
 		Assert.Equal(["The artist is not in the catalogue", "An album could not be saved"], job.Errors);
-	}
-
-	[Fact]
-	public void A_job_the_app_stopped_fails_saying_so_and_is_tried_again()
-	{
-		var job = Running();
-
-		var retry = job.FailAsStopped(Now);
-
-		Assert.Equal(JobStatus.Failed, job.Status);
-		Assert.Equal([Job.StoppedError], job.Errors);
-		Assert.NotNull(retry);
-		Assert.Equal(2, retry.Attempt);
 	}
 
 	[Fact]
@@ -162,38 +226,16 @@ public class JobTests
 	}
 
 	[Fact]
-	public void A_stored_job_is_restored_with_the_id_of_what_it_works_on()
+	public void A_stored_job_is_restored_as_it_was_with_its_request()
 	{
-		var target = Guid.CreateVersion7();
+		var artistId = ArtistId.New();
 		var baseId = Guid.CreateVersion7();
 
-		var job = new Job(Guid.CreateVersion7(), baseId, JobType.SyncArtistWithDiscography, JobPriority.Bulk, JobStatus.Pending, target, 2, Now.AddMinutes(10), ["not connected"], Now, Now.AddMinutes(1), Now, null);
+		var job = new Job(Guid.CreateVersion7(), baseId, JobType.SyncArtistWithDiscography, JobPriority.Bulk, JobStatus.Pending, new SyncArtistWithDiscographyRequest(artistId).ToJob().Data, 2, Now.AddMinutes(10), ["not connected"], Now, Now.AddMinutes(1), Now, null);
 
-		Assert.Equal(new ArtistId(target), job.ArtistId);
-		Assert.Null(job.AlbumId);
-		Assert.Null(job.PlaylistId);
+		Assert.Equal(artistId, job.Request<SyncArtistWithDiscographyRequest>().ArtistId);
 		Assert.Equal((baseId, JobPriority.Bulk, 2), (job.BaseId, job.Priority, job.Attempt));
 		Assert.Equal(["not connected"], job.Errors);
 		Assert.Equal(Now.AddMinutes(10), job.NotBefore);
-	}
-
-	[Fact]
-	public void Fresh_gives_the_same_work_as_a_new_requested_job_on_its_first_attempt_and_leaves_the_job_as_it_was()
-	{
-		var playlist = new Playlist { ExternalId = new YouTubePlaylistId("PLexampleRoadTrip0001"), Name = "Videos" };
-		var baseId = Guid.CreateVersion7();
-		var failed = new Job(Guid.CreateVersion7(), baseId, JobType.SyncPlaylist, JobPriority.Bulk, JobStatus.Running, playlist.Id.Value, 3, Now, [], Now, Now, Now, null);
-		failed.Fail(["YouTube is not connected"], mayPass: false, Now);
-
-		var fresh = failed.Fresh();
-
-		Assert.NotEqual(failed.Id, fresh.Id);
-		Assert.Equal((fresh.Id, 1), (fresh.BaseId, fresh.Attempt));
-		Assert.Equal((JobType.SyncPlaylist, (PlaylistId?)playlist.Id), (fresh.Type, fresh.PlaylistId));
-		Assert.Equal((JobStatus.Pending, JobPriority.Requested), (fresh.Status, fresh.Priority));
-		Assert.Empty(fresh.Errors);
-		Assert.Null(fresh.StartedAt);
-		Assert.Equal((baseId, JobStatus.Failed, JobPriority.Bulk, 3), (failed.BaseId, failed.Status, failed.Priority, failed.Attempt));
-		Assert.Equal(["YouTube is not connected"], failed.Errors);
 	}
 }

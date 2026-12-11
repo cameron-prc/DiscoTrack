@@ -1,17 +1,15 @@
+using DiscoTrack.Artists;
 using DiscoTrack.Catalogue;
 using DiscoTrack.Discography.SyncArtistWithDiscography;
 using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Jobs.JobHandlers;
 
-public class SyncArtistWithDiscographyJobHandler(ISyncArtistWithDiscographyService syncArtistWithDiscography, ILogger<SyncArtistWithDiscographyJobHandler> logger) : IJobHandler
+public class SyncArtistWithDiscographyJobHandler(ISyncArtistWithDiscographyService syncArtistWithDiscography, ILogger<SyncArtistWithDiscographyJobHandler> logger) : IJobHandler<SyncArtistWithDiscographyRequest>
 {
-	public async Task Execute(Job job, CancellationToken cancellationToken)
+	public async Task Handle(SyncArtistWithDiscographyRequest request, CancellationToken cancellationToken)
 	{
-		if (job.ArtistId is not { } artistId)
-		{
-			throw new JobFailedException($"{job.Type} job {job.Id} has no artist id");
-		}
+		var artistId = request.ArtistId;
 
 		var result = await syncArtistWithDiscography.Run(artistId, cancellationToken);
 
@@ -65,3 +63,7 @@ public class SyncArtistWithDiscographyJobHandler(ISyncArtistWithDiscographyServi
 		};
 	}
 }
+
+/// <summary>A sync of one artist with the discography.</summary>
+[Job(JobType.SyncArtistWithDiscography)]
+public record SyncArtistWithDiscographyRequest(ArtistId ArtistId);

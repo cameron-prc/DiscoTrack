@@ -1,11 +1,10 @@
-using DiscoTrack.Jobs.JobHandlers;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Jobs;
 
 public class JobRunner(
-	IServiceProvider handlers,
+	IServiceProvider services,
+	IEnumerable<JobRegistration> registrations,
 	IJobStore jobStore,
 	JobSettings settings,
 	TimeProvider timeProvider,
@@ -25,15 +24,17 @@ public class JobRunner(
 		}
 		catch (Exception exception)
 		{
-			var now = timeProvider.GetUtcNow().UtcDateTime;
-
-			retry = exception switch
+			// A job the app stopped part way counts as an attempt, so work that stops the app is not tried for ever
+			(IReadOnlyList<string> Errors, bool MayPass) failure = exception switch
 			{
-				OperationCanceledException when cancellationToken.IsCancellationRequested => job.FailAsStopped(now),
-				JobRetryException mayPass => job.Fail(mayPass.Errors, mayPass: true, now),
-				JobFailedException failed => job.Fail(failed.Errors, mayPass: false, now),
-				_ => job.Fail([exception.Message], mayPass: false, now),
+				OperationCanceledException when cancellationToken.IsCancellationRequested => ([Job.StoppedError], true),
+				JobRetryException mayPass => (mayPass.Errors, true),
+				JobFailedException failed => (failed.Errors, false),
+				_ => ([exception.Message], false),
 			};
+
+			job.Fail(failure.Errors);
+			retry = failure.MayPass && JobRetryPolicy.CanRetry(job) ? JobRetryPolicy.Retry(job, timeProvider.GetUtcNow().UtcDateTime) : null;
 
 			if (retry is null)
 			{
@@ -74,9 +75,9 @@ public class JobRunner(
 
 	private Task Execute(Job job, CancellationToken cancellationToken)
 	{
-		var handler = handlers.GetKeyedService<IJobHandler>(job.Type)
+		var registration = registrations.FirstOrDefault(registration => registration.Type == job.Type)
 			?? throw new InvalidOperationException($"No handler for {job.Type} job {job.Id}");
 
-		return handler.Execute(job, cancellationToken);
+		return registration.Run(services, job, cancellationToken);
 	}
 }

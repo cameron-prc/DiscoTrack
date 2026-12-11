@@ -100,7 +100,7 @@ else
 			return;
 		}
 
-		await JobStore.Enqueue(_job.Fresh(), CancellationToken.None);
+		await JobStore.Enqueue(new Job(_job.Type, _job.Data), CancellationToken.None);
 		Navigation.NavigateTo("/jobs");
 	}
 

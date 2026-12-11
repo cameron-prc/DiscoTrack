@@ -216,23 +216,23 @@ else
 
 	private Task SyncLibrary()
 	{
-		return Enqueue(new Job(JobType.SyncLibrary));
+		return Enqueue(new SyncLibraryRequest().ToJob());
 	}
 
 	private Task SyncAllArtistsWithDiscography()
 	{
-		return Enqueue(new Job(JobType.SyncAllArtistsWithDiscography));
+		return Enqueue(new SyncAllArtistsWithDiscographyRequest().ToJob());
 	}
 
 	private Task SyncListenHistory()
 	{
-		return Enqueue(new Job(JobType.SyncListenHistory));
+		return Enqueue(new SyncListenHistoryRequest().ToJob());
 	}
 
 	// The failed job is left as it is: the same work is queued as a new job, ahead of scheduled and bulk work
 	private Task Retry(Job job)
 	{
-		return Enqueue(job.Fresh());
+		return Enqueue(new Job(job.Type, job.Data));
 	}
 
 	private async Task Enqueue(Job job)

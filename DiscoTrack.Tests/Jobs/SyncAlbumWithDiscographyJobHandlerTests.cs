@@ -28,7 +28,7 @@ public class SyncAlbumWithDiscographyJobHandlerTests
 		_sync.Setup(sync => sync.Run(_albumId, cts.Token))
 			.ReturnsAsync(new SyncAlbumWithDiscographyResponse(album, [], [], [], [], null));
 
-		await Handler().Execute(new Job(JobType.SyncAlbumWithDiscography, _albumId), cts.Token);
+		await Handler().Handle(new SyncAlbumWithDiscographyRequest(_albumId), cts.Token);
 
 		_sync.Verify(sync => sync.Run(_albumId, cts.Token), Times.Once);
 		VerifyLogged(LogLevel.Information, Times.Once());
@@ -42,7 +42,7 @@ public class SyncAlbumWithDiscographyJobHandlerTests
 			.ReturnsAsync(Either<IList<ISyncAlbumWithDiscographyError>, SyncAlbumWithDiscographyResponse>.Left(
 				[new UnableToSaveArtistError("database is locked"), new UnableToFindDiscographyAlbumError()]));
 
-		await Assert.ThrowsAsync<JobFailedException>(() => Handler().Execute(new Job(JobType.SyncAlbumWithDiscography, _albumId), CancellationToken.None));
+		await Assert.ThrowsAsync<JobFailedException>(() => Handler().Handle(new SyncAlbumWithDiscographyRequest(_albumId), CancellationToken.None));
 
 		VerifyLogged(LogLevel.Error, Times.Exactly(2));
 		VerifyLogged(LogLevel.Information, Times.Never());
@@ -56,19 +56,13 @@ public class SyncAlbumWithDiscographyJobHandlerTests
 	}
 
 	[Fact]
-	public async Task Fails_the_job_for_good_when_it_has_no_album_id()
-	{
-		await Assert.ThrowsAsync<JobFailedException>(() => Handler().Execute(new Job(JobType.SyncAlbumWithDiscography), CancellationToken.None));
-	}
-
-	[Fact]
 	public async Task Asks_for_the_job_to_run_again_with_the_catalogues_reason_when_something_else_changed_what_was_being_saved()
 	{
 		_sync.Setup(sync => sync.Run(_albumId, It.IsAny<CancellationToken>()))
 			.ReturnsAsync(Either<IList<ISyncAlbumWithDiscographyError>, SyncAlbumWithDiscographyResponse>.Left(
 				[new CatalogueConflictError("Lateralus was changed by something else after it was read")]));
 
-		var exception = await Assert.ThrowsAsync<JobRetryException>(() => Handler().Execute(new Job(JobType.SyncAlbumWithDiscography, _albumId), CancellationToken.None));
+		var exception = await Assert.ThrowsAsync<JobRetryException>(() => Handler().Handle(new SyncAlbumWithDiscographyRequest(_albumId), CancellationToken.None));
 
 		Assert.Equal(["Lateralus was changed by something else after it was read"], exception.Errors);
 	}

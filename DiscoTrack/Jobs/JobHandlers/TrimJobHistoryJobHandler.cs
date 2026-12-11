@@ -6,10 +6,10 @@ public class TrimJobHistoryJobHandler(
 	IJobStore jobStore,
 	JobSettings settings,
 	TimeProvider timeProvider,
-	ILogger<TrimJobHistoryJobHandler> logger) : IJobHandler
+	ILogger<TrimJobHistoryJobHandler> logger) : IJobHandler<TrimJobHistoryRequest>
 {
 	/// <summary>Removes the jobs that ended longer ago than history is kept for. Jobs waiting or running are never removed.</summary>
-	public async Task Execute(Job job, CancellationToken ct)
+	public async Task Handle(TrimJobHistoryRequest request, CancellationToken ct)
 	{
 		if (settings.KeepHistoryFor <= TimeSpan.Zero)
 		{
@@ -24,3 +24,7 @@ public class TrimJobHistoryJobHandler(
 		logger.LogInformation("{RemovedJobs} jobs that ended before {EndedBefore} removed from the job history", removed, endedBefore);
 	}
 }
+
+/// <summary>A clear-out of jobs that ended long ago.</summary>
+[Job(JobType.TrimJobHistory)]
+public record TrimJobHistoryRequest;

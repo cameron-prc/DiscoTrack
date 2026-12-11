@@ -11,15 +11,24 @@ public class SyncAllArtistsWithDiscographyJobHandler(
 	IDiscographySource discographySource,
 	JobSettings settings,
 	TimeProvider timeProvider,
-	ILogger<SyncAllArtistsWithDiscographyJobHandler> logger) : IJobHandler
+	ILogger<SyncAllArtistsWithDiscographyJobHandler> logger) : IJobHandler<SyncAllArtistsWithDiscographyRequest>, IJobHandler<SyncDueArtistsWithDiscographyRequest>
 {
+	public Task Handle(SyncAllArtistsWithDiscographyRequest request, CancellationToken cancellationToken)
+	{
+		return QueueSyncs(onlyDue: false, cancellationToken);
+	}
+
+	public Task Handle(SyncDueArtistsWithDiscographyRequest request, CancellationToken cancellationToken)
+	{
+		return QueueSyncs(onlyDue: true, cancellationToken);
+	}
+
 	/// <summary>
-	/// Queues a discography sync for each tracked artist, or for a due artists job only those whose last sync is old enough.
+	/// Queues a discography sync for each tracked artist, or only for those whose last sync is old enough.
 	/// Each runs, fails and is tried again on its own.
 	/// </summary>
-	public async Task Execute(Job job, CancellationToken cancellationToken)
+	private async Task QueueSyncs(bool onlyDue, CancellationToken cancellationToken)
 	{
-		var onlyDue = job.Type == JobType.SyncDueArtistsWithDiscography;
 		var trackedArtists = (await catalogue.GetArtists(cancellationToken))
 				.Where(artist => artist.Tracked)
 				.ToList();
@@ -29,7 +38,7 @@ public class SyncAllArtistsWithDiscographyJobHandler(
 
 		foreach (var artist in artists)
 		{
-			await jobStore.Enqueue(new Job(JobType.SyncArtistWithDiscography, artist.Id, JobPriority.Bulk), cancellationToken);
+			await jobStore.Enqueue(new SyncArtistWithDiscographyRequest(artist.Id), JobPriority.Bulk, cancellationToken);
 		}
 
 		logger.LogInformation("Discography sync queued for {Artists} of {TrackedArtists} tracked artists", artists.Count, trackedArtists.Count);
@@ -42,3 +51,11 @@ public class SyncAllArtistsWithDiscographyJobHandler(
 			|| scannedAt <= timeProvider.GetUtcNow() - settings.ArtistDiscographyMaxAge;
 	}
 }
+
+/// <summary>Queues a discography sync for every tracked artist.</summary>
+[Job(JobType.SyncAllArtistsWithDiscography)]
+public record SyncAllArtistsWithDiscographyRequest;
+
+/// <summary>Queues a discography sync for each tracked artist whose last sync is old enough.</summary>
+[Job(JobType.SyncDueArtistsWithDiscography)]
+public record SyncDueArtistsWithDiscographyRequest;
