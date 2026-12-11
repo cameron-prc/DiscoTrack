@@ -1,7 +1,7 @@
 @page "/playlists/{Id:guid}"
 @inject IPlaylists PlaylistStore
 @inject ICatalogue Catalogue
-@inject IJobQueue JobQueue
+@inject IJobStore JobStore
 
 @if (_loading)
 {
@@ -116,6 +116,6 @@ else
 
 	private async Task SyncPlaylist()
 	{
-		await JobQueue.Enqueue(new Job(JobType.SyncPlaylist, _playlist!), CancellationToken.None);
+		await JobStore.Enqueue(new Job(JobType.SyncPlaylist, _playlist!), CancellationToken.None);
 	}
 }

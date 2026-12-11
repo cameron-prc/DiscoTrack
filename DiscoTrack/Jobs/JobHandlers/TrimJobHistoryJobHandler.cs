@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 namespace DiscoTrack.Jobs.JobHandlers;
 
 public class TrimJobHistoryJobHandler(
-	IJobQueue jobQueue,
+	IJobStore jobStore,
 	JobSettings settings,
 	TimeProvider timeProvider,
 	ILogger<TrimJobHistoryJobHandler> logger) : IJobHandler
@@ -19,7 +19,7 @@ public class TrimJobHistoryJobHandler(
 		}
 
 		var endedBefore = timeProvider.GetUtcNow().UtcDateTime - settings.KeepHistoryFor;
-		var removed = await jobQueue.RemoveEndedBefore(endedBefore, ct);
+		var removed = await jobStore.RemoveEndedBefore(endedBefore, ct);
 
 		logger.LogInformation("{RemovedJobs} jobs that ended before {EndedBefore} removed from the job history", removed, endedBefore);
 	}

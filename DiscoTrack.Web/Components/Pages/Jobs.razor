@@ -1,6 +1,6 @@
 @page "/jobs"
 
-@inject IJobQueue jobQueue;
+@inject IJobStore jobStore;
 @inject IJobScheduler scheduler;
 
 <PageTitle>Jobs</PageTitle>
@@ -208,10 +208,10 @@ else
 	private async Task LoadJobs()
 	{
 		_schedules = await scheduler.GetSchedules(CancellationToken.None);
-		_running = await jobQueue.GetRunning(CancellationToken.None);
-		_pending = await jobQueue.GetPending(ShownPendingPerType, CancellationToken.None);
-		_failed = await jobQueue.GetFailed(ShownFailed, CancellationToken.None);
-		_completed = await jobQueue.GetRecentlyCompleted(ShownCompleted, CancellationToken.None);
+		_running = await jobStore.GetRunning(CancellationToken.None);
+		_pending = await jobStore.GetPending(ShownPendingPerType, CancellationToken.None);
+		_failed = await jobStore.GetFailed(ShownFailed, CancellationToken.None);
+		_completed = await jobStore.GetRecentlyCompleted(ShownCompleted, CancellationToken.None);
 	}
 
 	private Task SyncLibrary()
@@ -237,7 +237,7 @@ else
 
 	private async Task Enqueue(Job job)
 	{
-		await jobQueue.Enqueue(job, CancellationToken.None);
+		await jobStore.Enqueue(job, CancellationToken.None);
 		await LoadJobs();
 	}
 

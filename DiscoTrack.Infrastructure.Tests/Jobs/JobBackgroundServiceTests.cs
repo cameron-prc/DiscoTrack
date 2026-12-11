@@ -26,7 +26,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	private readonly Channel<JobType> _otherExecuted = Channel.CreateUnbounded<JobType>();
 	private readonly Mock<IJobScheduler> _scheduler = new();
 	private readonly ServiceProvider _provider;
-	private readonly IJobQueue _queue;
+	private readonly IJobStore _store;
 	private readonly IHostedService _service;
 	private Exception? _handlerThrows;
 	private bool _handlerBlocksUntilCancelled;
@@ -35,7 +35,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	{
 		Migrator.Migrate(_db.ConnectionString);
 		_provider = BuildProvider();
-		_queue = _provider.GetRequiredService<IJobQueue>();
+		_store = _provider.GetRequiredService<IJobStore>();
 		_service = _provider.GetRequiredService<IHostedService>();
 	}
 
@@ -76,7 +76,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		using var provider = BuildProvider(services => services
 			.AddSingleton(new JobSettings { Schedules = new() { [JobType.SyncLibrary] = TimeSpan.FromHours(1) } })
 			.AddSingleton<IJobScheduler, JobScheduler>());
-		var queue = provider.GetRequiredService<IJobQueue>();
+		var store = provider.GetRequiredService<IJobStore>();
 		var service = provider.GetRequiredService<IHostedService>();
 
 		await service.StartAsync(CancellationToken.None);
@@ -92,7 +92,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 
 		await service.StopAsync(CancellationToken.None);
 
-		Assert.True((await queue.GetLastScheduledRuns(CancellationToken.None))[JobType.SyncLibrary] > Now);
+		Assert.True((await store.GetLastScheduledRuns(CancellationToken.None))[JobType.SyncLibrary] > Now);
 	}
 
 	[Fact]
@@ -101,7 +101,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		var job = new Job(JobType.SyncLibrary);
 		await _service.StartAsync(CancellationToken.None);
 
-		await _queue.Enqueue(job, CancellationToken.None);
+		await _store.Enqueue(job, CancellationToken.None);
 		await Next(_executed.Reader);
 		var stored = await WaitFor(job, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
@@ -113,7 +113,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	public async Task Runs_a_job_enqueued_before_the_service_started()
 	{
 		var job = new Job(JobType.SyncLibrary);
-		await _queue.Enqueue(job, CancellationToken.None);
+		await _store.Enqueue(job, CancellationToken.None);
 
 		await _service.StartAsync(CancellationToken.None);
 		await WaitFor(job, JobStatus.Completed);
@@ -124,13 +124,13 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	public async Task Fails_a_job_left_running_when_the_app_last_stopped_and_tries_it_again_after_its_wait()
 	{
 		var job = new Job(JobType.SyncLibrary);
-		await _queue.Enqueue(job, CancellationToken.None);
-		await _queue.TakeNext([JobType.SyncLibrary], Now.UtcDateTime, CancellationToken.None);
+		await _store.Enqueue(job, CancellationToken.None);
+		await _store.TakeNext([JobType.SyncLibrary], Now.UtcDateTime, CancellationToken.None);
 
 		await _service.StartAsync(CancellationToken.None);
 		var stopped = await WaitFor(job, JobStatus.Failed);
 		_time.Advance(JobRetryPolicy.DelayAfter(1));
-		await _queue.Enqueue(new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk), CancellationToken.None);
+		await _store.Enqueue(new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk), CancellationToken.None);
 		await WaitForRun(job, 2, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
 
@@ -143,10 +143,10 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		var firstJob = new Job(JobType.SyncLibrary);
 		await _service.StartAsync(CancellationToken.None);
 
-		await _queue.Enqueue(firstJob, CancellationToken.None);
+		await _store.Enqueue(firstJob, CancellationToken.None);
 		var first = await Next(_executed.Reader);
 		await WaitFor(firstJob, JobStatus.Completed);
-		await _queue.Enqueue(new Job(JobType.SyncLibrary), CancellationToken.None);
+		await _store.Enqueue(new Job(JobType.SyncLibrary), CancellationToken.None);
 		var second = await Next(_executed.Reader);
 		await _service.StopAsync(CancellationToken.None);
 
@@ -161,10 +161,10 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		_handlerThrows = new InvalidOperationException("boom");
 		await _service.StartAsync(CancellationToken.None);
 
-		await _queue.Enqueue(failing, CancellationToken.None);
+		await _store.Enqueue(failing, CancellationToken.None);
 		var failed = await WaitFor(failing, JobStatus.Failed);
 		_handlerThrows = null;
-		await _queue.Enqueue(next, CancellationToken.None);
+		await _store.Enqueue(next, CancellationToken.None);
 		await WaitFor(next, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
 
@@ -178,12 +178,12 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		_handlerThrows = new JobRetryException("not connected");
 		await _service.StartAsync(CancellationToken.None);
 
-		await _queue.Enqueue(job, CancellationToken.None);
+		await _store.Enqueue(job, CancellationToken.None);
 		await Next(_executed.Reader);
 		var failed = await WaitFor(job, JobStatus.Failed);
 		_handlerThrows = null;
 		_time.Advance(JobRetryPolicy.DelayAfter(1));
-		await _queue.Enqueue(new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk), CancellationToken.None);
+		await _store.Enqueue(new Job(JobType.SyncListenHistory, priority: JobPriority.Bulk), CancellationToken.None);
 		var completed = await WaitForRun(job, 2, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
 
@@ -193,45 +193,45 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	}
 
 	[Fact]
-	public async Task A_job_in_a_paused_lane_waits_while_other_lanes_run_and_runs_once_the_pause_ends()
+	public async Task A_job_in_a_paused_worker_waits_while_other_workers_run_and_runs_once_the_pause_ends()
 	{
 		var paused = new Job(JobType.SyncListenHistory);
-		_provider.GetRequiredKeyedService<IJobLane>(JobLaneName.Spotify).Pause(Now.AddMinutes(5));
+		_provider.GetRequiredKeyedService<IJobWorker>(JobWorkerName.Spotify).Pause(Now.AddMinutes(5));
 		await _service.StartAsync(CancellationToken.None);
 
-		await _queue.Enqueue(paused, CancellationToken.None);
-		await _queue.Enqueue(new Job(JobType.SyncLibrary, priority: JobPriority.Bulk), CancellationToken.None);
+		await _store.Enqueue(paused, CancellationToken.None);
+		await _store.Enqueue(new Job(JobType.SyncLibrary, priority: JobPriority.Bulk), CancellationToken.None);
 
 		await Next(_executed.Reader);
 		Assert.Equal(JobStatus.Pending, (await Stored(paused)).Status);
 
 		_time.Advance(TimeSpan.FromMinutes(5));
-		await _queue.Enqueue(new Job(JobType.SyncPlaylists, priority: JobPriority.Bulk), CancellationToken.None);
+		await _store.Enqueue(new Job(JobType.SyncPlaylists, priority: JobPriority.Bulk), CancellationToken.None);
 		await WaitFor(paused, JobStatus.Completed);
 		await _service.StopAsync(CancellationToken.None);
 	}
 
 	[Fact]
-	public async Task Jobs_in_different_lanes_run_at_the_same_time_and_jobs_in_one_lane_run_one_after_another()
+	public async Task Jobs_in_different_workers_run_at_the_same_time_and_jobs_in_one_worker_run_one_after_another()
 	{
 		var running = new Job(JobType.SyncLibrary);
-		var sameLane = new Job(JobType.TrimJobHistory);
+		var sameWorker = new Job(JobType.TrimJobHistory);
 		_handlerBlocksUntilCancelled = true;
 		await _service.StartAsync(CancellationToken.None);
 
-		await _queue.Enqueue(running, CancellationToken.None);
+		await _store.Enqueue(running, CancellationToken.None);
 		await Next(_executed.Reader);
-		await _queue.Enqueue(sameLane, CancellationToken.None);
-		await _queue.Enqueue(new Job(JobType.SyncListenHistory), CancellationToken.None);
+		await _store.Enqueue(sameWorker, CancellationToken.None);
+		await _store.Enqueue(new Job(JobType.SyncListenHistory), CancellationToken.None);
 
 		Assert.Equal(JobType.SyncListenHistory, await Next(_otherExecuted.Reader));
 		Assert.Equal(JobStatus.Running, (await Stored(running)).Status);
-		Assert.Equal(JobStatus.Pending, (await Stored(sameLane)).Status);
+		Assert.Equal(JobStatus.Pending, (await Stored(sameWorker)).Status);
 		await _service.StopAsync(CancellationToken.None);
 	}
 
 	[Fact]
-	public async Task A_runner_that_throws_does_not_stop_its_lane_which_carries_on_after_a_wait()
+	public async Task A_runner_that_throws_does_not_stop_its_worker_which_carries_on_after_a_wait()
 	{
 		var failing = new Job(JobType.SyncLibrary);
 		var next = new Job(JobType.TrimJobHistory);
@@ -246,10 +246,10 @@ public sealed class JobBackgroundServiceTests : IDisposable
 				return job.Id == failing.Id ? throw new InvalidOperationException("boom") : Task.CompletedTask;
 			});
 		using var provider = BuildProvider(services => services.AddSingleton(runner.Object));
-		var queue = provider.GetRequiredService<IJobQueue>();
+		var store = provider.GetRequiredService<IJobStore>();
 		var service = provider.GetRequiredService<IHostedService>();
-		await queue.Enqueue(failing, CancellationToken.None);
-		await queue.Enqueue(next, CancellationToken.None);
+		await store.Enqueue(failing, CancellationToken.None);
+		await store.Enqueue(next, CancellationToken.None);
 
 		await service.StartAsync(CancellationToken.None);
 
@@ -278,11 +278,11 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		_handlerBlocksUntilCancelled = true;
 		await _service.StartAsync(CancellationToken.None);
 
-		await _queue.Enqueue(job, CancellationToken.None);
+		await _store.Enqueue(job, CancellationToken.None);
 		await Next(_executed.Reader);
 		await _service.StopAsync(CancellationToken.None);
 
-		var runs = await _queue.GetRuns(job.Id, CancellationToken.None);
+		var runs = await _store.GetRuns(job.Id, CancellationToken.None);
 		Assert.Equal([(1, JobStatus.Failed), (2, JobStatus.Pending)], runs.Select(run => (run.Attempt, run.Status)));
 		Assert.Equal([Job.StoppedError], runs[0].Errors);
 	}
@@ -304,8 +304,8 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		var services = new ServiceCollection()
 			.AddSingleton(Options.Create(new SqliteOptions { ConnectionString = _db.ConnectionString }))
 			.AddSingleton<TimeProvider>(_time)
-			.AddSqliteJobQueue()
-			.AddJobLanes()
+			.AddSqliteJobStore()
+			.AddJobWorkers()
 			.AddKeyedScoped(JobType.SyncLibrary, (_, _) => MockHandler())
 			.AddKeyedScoped(JobType.SyncListenHistory, (_, _) => MockListenHistoryHandler())
 			.AddKeyedScoped(JobType.SyncPlaylists, (_, _) => Mock.Of<IJobHandler>())
@@ -367,7 +367,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 
 	private async Task<Job> Stored(Job job)
 	{
-		return (await _queue.Get(job.Id, CancellationToken.None))!;
+		return (await _store.Get(job.Id, CancellationToken.None))!;
 	}
 
 	// The outcome is stored just after the handler returns, so the test waits for it to appear
@@ -394,7 +394,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 
 		while (true)
 		{
-			var run = (await _queue.GetRuns(job.BaseId, CancellationToken.None)).SingleOrDefault(run => run.Attempt == attempt && run.Status == status);
+			var run = (await _store.GetRuns(job.BaseId, CancellationToken.None)).SingleOrDefault(run => run.Attempt == attempt && run.Status == status);
 
 			if (run is not null)
 			{

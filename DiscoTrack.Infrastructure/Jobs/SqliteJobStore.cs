@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 
 namespace DiscoTrack.Infrastructure.Jobs;
 
-public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue
+public sealed class SqliteJobStore(IOptions<SqliteOptions> options) : IJobStore
 {
 	private const string Columns = "Id, BaseId, Type, Priority, Status, Target, Attempt, NotBefore, Errors, CreatedAt, UpdatedAt, StartedAt, FinishedAt";
 
@@ -92,7 +92,7 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue
 		""";
 
 	private readonly string _connectionString = options.Value.ConnectionString;
-	// Every lane waits on the same signal, so each one looks again when work is added
+	// Every worker waits on the same signal, so each one looks again when work is added
 	private readonly Lock _signalLock = new();
 	private long _workAdded;
 	private TaskCompletionSource _nextWork = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -110,7 +110,7 @@ public sealed class SqliteJobQueue(IOptions<SqliteOptions> options) : IJobQueue
 		await using var connection = await Open(ct);
 
 		// Taken inside a transaction so the write lock is waited for. Left to commit as its row is read back,
-		// the statement fails at once with "database is locked" whenever something else is reading the queue.
+		// the statement fails at once with "database is locked" whenever something else is reading the store.
 		await using var transaction = await connection.BeginTransactionAsync(ct);
 
 		var row = await connection.QuerySingleOrDefaultAsync<JobRow>(

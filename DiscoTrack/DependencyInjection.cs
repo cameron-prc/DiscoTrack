@@ -32,7 +32,7 @@ public static class DependencyInjection
 		services.TryAddSingleton(TimeProvider.System);
 		services.TryAddSingleton(new JobSettings());
 		services.AddSingleton<IJobScheduler, JobScheduler>();
-		services.AddJobLanes();
+		services.AddJobWorkers();
 		services.AddScoped<SyncLibrary>();
 		services.AddKeyedScoped<IJobHandler, SyncLibraryJobHandler>(JobType.SyncLibrary);
 		services.AddScoped<IDiscographyAlbumResolver, DiscographyAlbumResolver>();
@@ -56,22 +56,22 @@ public static class DependencyInjection
 		return services;
 	}
 
-	/// <summary>The lanes, and which job types run in each. Every job type is listed under exactly one lane.</summary>
-	public static IServiceCollection AddJobLanes(this IServiceCollection services)
+	/// <summary>The workers, and which job types run in each. Every job type is listed under exactly one worker.</summary>
+	public static IServiceCollection AddJobWorkers(this IServiceCollection services)
 	{
 		services.TryAddSingleton(TimeProvider.System);
 
 		return services
-			.AddJobLane(JobLaneName.MusicBrainz, JobType.SyncAlbumWithDiscography, JobType.SyncArtistWithDiscography)
-			.AddJobLane(JobLaneName.Spotify, JobType.SyncListenHistory, JobType.SyncPlaylists, JobType.SyncPlaylist)
-			.AddJobLane(JobLaneName.Local, JobType.SyncLibrary, JobType.SyncAllArtistsWithDiscography, JobType.SyncDueArtistsWithDiscography, JobType.TrimJobHistory);
+			.AddJobWorker(JobWorkerName.MusicBrainz, JobType.SyncAlbumWithDiscography, JobType.SyncArtistWithDiscography)
+			.AddJobWorker(JobWorkerName.Spotify, JobType.SyncListenHistory, JobType.SyncPlaylists, JobType.SyncPlaylist)
+			.AddJobWorker(JobWorkerName.Local, JobType.SyncLibrary, JobType.SyncAllArtistsWithDiscography, JobType.SyncDueArtistsWithDiscography, JobType.TrimJobHistory);
 	}
 
-	// A lane is found by its name, by whatever pauses it, and with the others, by whatever runs them
-	private static IServiceCollection AddJobLane(this IServiceCollection services, JobLaneName name, params JobType[] jobTypes)
+	// A worker is found by its name, by whatever pauses it, and with the others, by whatever runs them
+	private static IServiceCollection AddJobWorker(this IServiceCollection services, JobWorkerName name, params JobType[] jobTypes)
 	{
 		return services
-			.AddKeyedSingleton<IJobLane>(name, (provider, _) => ActivatorUtilities.CreateInstance<JobLane>(provider, name, jobTypes))
-			.AddSingleton(provider => provider.GetRequiredKeyedService<IJobLane>(name));
+			.AddKeyedSingleton<IJobWorker>(name, (provider, _) => ActivatorUtilities.CreateInstance<JobWorker>(provider, name, jobTypes))
+			.AddSingleton(provider => provider.GetRequiredKeyedService<IJobWorker>(name));
 	}
 }

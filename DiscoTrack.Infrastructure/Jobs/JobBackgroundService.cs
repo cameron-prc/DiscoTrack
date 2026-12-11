@@ -5,9 +5,9 @@ using Microsoft.Extensions.Logging;
 namespace DiscoTrack.Infrastructure.Jobs;
 
 public sealed class JobBackgroundService(
-	IJobQueue jobQueue,
+	IJobStore jobStore,
 	IJobScheduler jobScheduler,
-	IEnumerable<IJobLane> lanes,
+	IEnumerable<IJobWorker> workers,
 	TimeProvider timeProvider,
 	ILogger<JobBackgroundService> logger) : BackgroundService
 {
@@ -17,13 +17,13 @@ public sealed class JobBackgroundService(
 	// How long to hold off after the schedules could not be read or a job could not be queued
 	private static readonly TimeSpan FailureWait = TimeSpan.FromSeconds(10);
 
-	/// <summary>Starts every lane, each of which runs its own jobs, and alongside them queues the scheduled jobs as they come due.</summary>
+	/// <summary>Starts every worker, each of which runs its own jobs, and alongside them queues the scheduled jobs as they come due.</summary>
 	protected override async Task ExecuteAsync(CancellationToken stoppingToken)
 	{
 		try
 		{
 			await FailJobsLeftRunning(stoppingToken);
-			await Task.WhenAll(lanes.Select(lane => lane.Run(stoppingToken)).Append(QueueSchedules(stoppingToken)));
+			await Task.WhenAll(workers.Select(worker => worker.Run(stoppingToken)).Append(QueueSchedules(stoppingToken)));
 		}
 		catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
 		{
@@ -35,9 +35,9 @@ public sealed class JobBackgroundService(
 	{
 		var now = timeProvider.GetUtcNow().UtcDateTime;
 
-		foreach (var job in await jobQueue.GetRunning(stoppingToken))
+		foreach (var job in await jobStore.GetRunning(stoppingToken))
 		{
-			await jobQueue.Save(job, job.FailAsStopped(now), stoppingToken);
+			await jobStore.Save(job, job.FailAsStopped(now), stoppingToken);
 			logger.LogWarning("{JobType} job {JobId} was running when the app last stopped", job.Type, job.Id);
 		}
 	}

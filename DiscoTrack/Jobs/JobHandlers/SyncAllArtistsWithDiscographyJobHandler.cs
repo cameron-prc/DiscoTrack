@@ -7,7 +7,7 @@ namespace DiscoTrack.Jobs.JobHandlers;
 
 public class SyncAllArtistsWithDiscographyJobHandler(
 	ICatalogue catalogue,
-	IJobQueue jobQueue,
+	IJobStore jobStore,
 	IDiscographySource discographySource,
 	JobSettings settings,
 	TimeProvider timeProvider,
@@ -29,7 +29,7 @@ public class SyncAllArtistsWithDiscographyJobHandler(
 
 		foreach (var artist in artists)
 		{
-			await jobQueue.Enqueue(new Job(JobType.SyncArtistWithDiscography, artist.Id, JobPriority.Bulk), cancellationToken);
+			await jobStore.Enqueue(new Job(JobType.SyncArtistWithDiscography, artist.Id, JobPriority.Bulk), cancellationToken);
 		}
 
 		logger.LogInformation("Discography sync queued for {Artists} of {TrackedArtists} tracked artists", artists.Count, trackedArtists.Count);

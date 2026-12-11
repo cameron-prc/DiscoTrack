@@ -6,7 +6,7 @@ namespace DiscoTrack.Jobs;
 
 public class JobRunner(
 	IServiceProvider handlers,
-	IJobQueue jobQueue,
+	IJobStore jobStore,
 	JobSettings settings,
 	TimeProvider timeProvider,
 	ILogger<JobRunner> logger) : IJobRunner
@@ -45,7 +45,7 @@ public class JobRunner(
 			}
 		}
 
-		await jobQueue.Save(job, retry, CancellationToken.None);
+		await jobStore.Save(job, retry, CancellationToken.None);
 	}
 
 	// A handler that hangs would hold up every job behind it, so it is stopped once the limit passes.

@@ -4,13 +4,13 @@ namespace DiscoTrack.Jobs;
 
 public class JobScheduler(
 	JobSettings settings,
-	IJobQueue jobQueue,
+	IJobStore jobStore,
 	TimeProvider timeProvider,
 	ILogger<JobScheduler> logger) : IJobScheduler
 {
 	public async Task<IReadOnlyList<JobSchedule>> GetSchedules(CancellationToken ct)
 	{
-		var lastRuns = await jobQueue.GetLastScheduledRuns(ct);
+		var lastRuns = await jobStore.GetLastScheduledRuns(ct);
 
 		return settings.Schedules
 			.Where(every => every.Value > TimeSpan.Zero)
@@ -19,7 +19,7 @@ public class JobScheduler(
 			.ToList();
 	}
 
-	// The scheduler only queues: the queue drops a job whose last run is still waiting, so schedules cannot pile up
+	// The scheduler only queues: the store drops a job whose last run is still waiting, so schedules cannot pile up
 	public async Task<DateTimeOffset?> EnqueueDue(CancellationToken ct)
 	{
 		var now = timeProvider.GetUtcNow();
@@ -35,8 +35,8 @@ public class JobScheduler(
 				continue;
 			}
 
-			await jobQueue.Enqueue(new Job(schedule.JobType, priority: JobPriority.Scheduled), ct);
-			await jobQueue.SaveLastScheduledRun(schedule.JobType, now, ct);
+			await jobStore.Enqueue(new Job(schedule.JobType, priority: JobPriority.Scheduled), ct);
+			await jobStore.SaveLastScheduledRun(schedule.JobType, now, ct);
 			nextDueTimes.Add(now + schedule.Every);
 			logger.LogInformation("{JobType} queued on its schedule. It is next due in {Every}", schedule.JobType, schedule.Every);
 		}

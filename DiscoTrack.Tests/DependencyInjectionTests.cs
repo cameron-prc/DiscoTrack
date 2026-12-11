@@ -144,7 +144,7 @@ public class DependencyInjectionTests
 			.AddSingleton(Mock.Of<IListenHistory>())
 			.AddSingleton(Mock.Of<IPlaylistSource>())
 			.AddSingleton(Mock.Of<IPlaylists>())
-			.AddSingleton(Mock.Of<IJobQueue>())
+			.AddSingleton(Mock.Of<IJobStore>())
 			.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
 			.AddJobs()
 			.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });

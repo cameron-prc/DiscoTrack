@@ -9,7 +9,7 @@ public class JobTests
 {
 	private static readonly DateTime Now = new(2026, 12, 4, 9, 0, 0, DateTimeKind.Utc);
 
-	// A job as the queue hands it out
+	// A job as the store hands it out
 	private static Job Running(int attempt = 1)
 	{
 		var id = Guid.CreateVersion7();

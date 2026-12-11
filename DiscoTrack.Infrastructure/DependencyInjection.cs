@@ -178,9 +178,9 @@ public static class DependencyInjection
 		return services;
 	}
 
-	public static IServiceCollection AddSqliteJobQueue(this IServiceCollection services)
+	public static IServiceCollection AddSqliteJobStore(this IServiceCollection services)
 	{
-		services.AddSingleton<IJobQueue, SqliteJobQueue>();
+		services.AddSingleton<IJobStore, SqliteJobStore>();
 		return services;
 	}
 

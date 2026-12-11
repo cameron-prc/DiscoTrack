@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack.Jobs.JobHandlers;
 
-public class SyncPlaylistsJobHandler(ISyncPlaylistsService syncPlaylists, IJobQueue jobQueue, ILogger<SyncPlaylistsJobHandler> logger) : IJobHandler
+public class SyncPlaylistsJobHandler(ISyncPlaylistsService syncPlaylists, IJobStore jobStore, ILogger<SyncPlaylistsJobHandler> logger) : IJobHandler
 {
 	/// <summary>Refreshes what describes the tracked playlists, then queues a copy of each one that has changed. Each copy runs, fails and is tried again on its own.</summary>
 	public async Task Execute(Job job, CancellationToken cancellationToken)
@@ -29,7 +29,7 @@ public class SyncPlaylistsJobHandler(ISyncPlaylistsService syncPlaylists, IJobQu
 
 		foreach (var playlist in changedPlaylists)
 		{
-			await jobQueue.Enqueue(new Job(JobType.SyncPlaylist, playlist, JobPriority.Bulk), cancellationToken);
+			await jobStore.Enqueue(new Job(JobType.SyncPlaylist, playlist, JobPriority.Bulk), cancellationToken);
 		}
 
 		logger.LogInformation(

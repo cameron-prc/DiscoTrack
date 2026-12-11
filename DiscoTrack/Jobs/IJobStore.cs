@@ -1,6 +1,6 @@
 namespace DiscoTrack.Jobs;
 
-public interface IJobQueue
+public interface IJobStore
 {
 	/// <summary>
 	/// Adds the job. When a job of the same type and target is already pending or running, nothing is added:

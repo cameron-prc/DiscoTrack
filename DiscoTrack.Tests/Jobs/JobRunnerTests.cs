@@ -12,7 +12,7 @@ public class JobRunnerTests
 
 	private readonly Mock<IJobHandler> _handler = new();
 	private readonly Mock<IJobHandler> _listenHistoryHandler = new();
-	private readonly Mock<IJobQueue> _jobQueue = new();
+	private readonly Mock<IJobStore> _jobStore = new();
 	private readonly Mock<TimeProvider> _time = new();
 	private readonly JobSettings _settings = new() { TimeLimit = TimeSpan.Zero };
 	private readonly List<Job?> _retries = [];
@@ -20,7 +20,7 @@ public class JobRunnerTests
 	public JobRunnerTests()
 	{
 		_time.Setup(time => time.GetUtcNow()).Returns(Now);
-		_jobQueue.Setup(queue => queue.Save(It.IsAny<Job>(), It.IsAny<Job?>(), It.IsAny<CancellationToken>()))
+		_jobStore.Setup(store => store.Save(It.IsAny<Job>(), It.IsAny<Job?>(), It.IsAny<CancellationToken>()))
 			.Callback((Job _, Job? retry, CancellationToken _) => _retries.Add(retry))
 			.Returns(Task.CompletedTask);
 	}
@@ -32,10 +32,10 @@ public class JobRunnerTests
 			.AddKeyedSingleton(JobType.SyncListenHistory, _listenHistoryHandler.Object)
 			.BuildServiceProvider();
 
-		return new JobRunner(handlers, _jobQueue.Object, _settings, _time.Object, NullLogger<JobRunner>.Instance);
+		return new JobRunner(handlers, _jobStore.Object, _settings, _time.Object, NullLogger<JobRunner>.Instance);
 	}
 
-	// A job as the queue hands it out
+	// A job as the store hands it out
 	private static Job Started(JobType type = JobType.SyncLibrary, int attempt = 1)
 	{
 		var id = Guid.CreateVersion7();
@@ -85,7 +85,7 @@ public class JobRunnerTests
 		Assert.Equal(JobStatus.Completed, job.Status);
 		Assert.NotNull(job.FinishedAt);
 		Assert.Empty(job.Errors);
-		_jobQueue.Verify(queue => queue.Save(job, null, CancellationToken.None), Times.Once);
+		_jobStore.Verify(store => store.Save(job, null, CancellationToken.None), Times.Once);
 	}
 
 	[Fact]
@@ -116,7 +116,7 @@ public class JobRunnerTests
 		Assert.Equal(["Albums could not be read from the library: not connected"], job.Errors);
 		Assert.Equal((job.BaseId, 2, JobStatus.Pending), (retry.BaseId, retry.Attempt, retry.Status));
 		Assert.Equal(Now.UtcDateTime + JobRetryPolicy.DelayAfter(1), retry.NotBefore);
-		_jobQueue.Verify(queue => queue.Save(job, retry, CancellationToken.None), Times.Once);
+		_jobStore.Verify(store => store.Save(job, retry, CancellationToken.None), Times.Once);
 	}
 
 	[Fact]
@@ -174,7 +174,7 @@ public class JobRunnerTests
 		Assert.Equal(JobStatus.Failed, job.Status);
 		Assert.Equal([Job.StoppedError], job.Errors);
 		Assert.Equal(2, retry.Attempt);
-		_jobQueue.Verify(queue => queue.Save(job, retry, CancellationToken.None), Times.Once);
+		_jobStore.Verify(store => store.Save(job, retry, CancellationToken.None), Times.Once);
 	}
 
 	[Fact]

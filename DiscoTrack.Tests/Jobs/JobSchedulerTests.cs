@@ -8,7 +8,7 @@ public class JobSchedulerTests
 {
 	private static readonly DateTimeOffset Now = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
 
-	private readonly Mock<IJobQueue> _jobQueue = new();
+	private readonly Mock<IJobStore> _jobStore = new();
 	private readonly Mock<TimeProvider> _time = new();
 	private readonly Dictionary<JobType, DateTimeOffset> _lastRuns = [];
 	private readonly List<Job> _enqueued = [];
@@ -25,18 +25,18 @@ public class JobSchedulerTests
 	public JobSchedulerTests()
 	{
 		_time.Setup(time => time.GetUtcNow()).Returns(Now);
-		_jobQueue.Setup(queue => queue.GetLastScheduledRuns(It.IsAny<CancellationToken>())).ReturnsAsync(() => _lastRuns.ToDictionary());
-		_jobQueue.Setup(queue => queue.SaveLastScheduledRun(It.IsAny<JobType>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+		_jobStore.Setup(store => store.GetLastScheduledRuns(It.IsAny<CancellationToken>())).ReturnsAsync(() => _lastRuns.ToDictionary());
+		_jobStore.Setup(store => store.SaveLastScheduledRun(It.IsAny<JobType>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
 			.Callback((JobType jobType, DateTimeOffset ranAt, CancellationToken _) => _lastRuns[jobType] = ranAt)
 			.Returns(Task.CompletedTask);
-		_jobQueue.Setup(queue => queue.Enqueue(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
+		_jobStore.Setup(store => store.Enqueue(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
 			.Callback((Job job, CancellationToken _) => _enqueued.Add(job))
 			.Returns(Task.CompletedTask);
 	}
 
 	private JobScheduler JobScheduler()
 	{
-		return new JobScheduler(_settings, _jobQueue.Object, _time.Object, NullLogger<JobScheduler>.Instance);
+		return new JobScheduler(_settings, _jobStore.Object, _time.Object, NullLogger<JobScheduler>.Instance);
 	}
 
 	[Fact]
@@ -115,7 +115,7 @@ public class JobSchedulerTests
 
 		Assert.Empty(_enqueued);
 		Assert.Equal(Now.AddMinutes(50), nextDueAt);
-		_jobQueue.Verify(queue => queue.SaveLastScheduledRun(It.IsAny<JobType>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never);
+		_jobStore.Verify(store => store.SaveLastScheduledRun(It.IsAny<JobType>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never);
 	}
 
 	[Fact]
@@ -132,7 +132,7 @@ public class JobSchedulerTests
 	[Fact]
 	public async Task EnqueueDue_does_not_record_a_run_for_a_job_that_could_not_be_queued()
 	{
-		_jobQueue.Setup(queue => queue.Enqueue(It.IsAny<Job>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("database is locked"));
+		_jobStore.Setup(store => store.Enqueue(It.IsAny<Job>(), It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("database is locked"));
 
 		await Assert.ThrowsAsync<InvalidOperationException>(() => JobScheduler().EnqueueDue(CancellationToken.None));
 

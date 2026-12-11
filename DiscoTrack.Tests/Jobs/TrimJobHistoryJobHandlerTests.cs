@@ -9,7 +9,7 @@ public class TrimJobHistoryJobHandlerTests
 {
 	private static readonly DateTimeOffset Now = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
 
-	private readonly Mock<IJobQueue> _jobQueue = new();
+	private readonly Mock<IJobStore> _jobStore = new();
 	private readonly Mock<TimeProvider> _time = new();
 	private readonly JobSettings _settings = new() { KeepHistoryFor = TimeSpan.FromDays(30) };
 
@@ -20,7 +20,7 @@ public class TrimJobHistoryJobHandlerTests
 
 	private TrimJobHistoryJobHandler Handler()
 	{
-		return new TrimJobHistoryJobHandler(_jobQueue.Object, _settings, _time.Object, NullLogger<TrimJobHistoryJobHandler>.Instance);
+		return new TrimJobHistoryJobHandler(_jobStore.Object, _settings, _time.Object, NullLogger<TrimJobHistoryJobHandler>.Instance);
 	}
 
 	[Fact]
@@ -30,7 +30,7 @@ public class TrimJobHistoryJobHandlerTests
 
 		await Handler().Execute(new Job(JobType.TrimJobHistory), cts.Token);
 
-		_jobQueue.Verify(queue => queue.RemoveEndedBefore(Now.UtcDateTime.AddDays(-30), cts.Token), Times.Once);
+		_jobStore.Verify(store => store.RemoveEndedBefore(Now.UtcDateTime.AddDays(-30), cts.Token), Times.Once);
 	}
 
 	[Fact]
@@ -40,13 +40,13 @@ public class TrimJobHistoryJobHandlerTests
 
 		await Handler().Execute(new Job(JobType.TrimJobHistory), CancellationToken.None);
 
-		_jobQueue.Verify(queue => queue.RemoveEndedBefore(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
+		_jobStore.Verify(store => store.RemoveEndedBefore(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
 	}
 
 	[Fact]
 	public async Task Fails_when_the_jobs_cannot_be_removed()
 	{
-		_jobQueue.Setup(queue => queue.RemoveEndedBefore(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+		_jobStore.Setup(store => store.RemoveEndedBefore(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
 			.ThrowsAsync(new InvalidOperationException("database is locked"));
 
 		await Assert.ThrowsAsync<InvalidOperationException>(() => Handler().Execute(new Job(JobType.TrimJobHistory), CancellationToken.None));

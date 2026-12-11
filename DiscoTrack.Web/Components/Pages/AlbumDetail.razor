@@ -1,7 +1,7 @@
 @page "/albums/{Id:guid}"
 @using DiscoTrack.ExternalIds
 @inject ICatalogue Catalogue
-@inject IJobQueue JobQueue
+@inject IJobStore JobStore
 
 @if (_loading)
 {
@@ -94,7 +94,7 @@ else
 
 	private async Task SyncDiscography()
 	{
-		await JobQueue.Enqueue(new Job(JobType.SyncAlbumWithDiscography, new AlbumId(Id)), CancellationToken.None);
+		await JobStore.Enqueue(new Job(JobType.SyncAlbumWithDiscography, new AlbumId(Id)), CancellationToken.None);
 		_syncQueued = true;
 	}
 }

@@ -29,7 +29,7 @@ builder.Services
 	.AddYouTubePlaylistSource()
 	.AddSqlitePlaylists()
 	.AddJobs()
-	.AddSqliteJobQueue()
+	.AddSqliteJobStore()
 	.AddJobBackgroundService(builder.Configuration)
 	.AddMudServices();
 

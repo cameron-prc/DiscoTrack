@@ -11,21 +11,21 @@ namespace DiscoTrack.Tests.Jobs;
 public class SyncPlaylistsJobHandlerTests
 {
 	private readonly Mock<ISyncPlaylistsService> _syncPlaylists = new();
-	private readonly Mock<IJobQueue> _jobQueue = new();
+	private readonly Mock<IJobStore> _jobStore = new();
 	private readonly List<Playlist> _playlists = [];
 	private readonly List<Job> _enqueued = [];
 
 	public SyncPlaylistsJobHandlerTests()
 	{
 		_syncPlaylists.Setup(sync => sync.Run(It.IsAny<CancellationToken>())).ReturnsAsync(() => new SyncPlaylistsResponse(_playlists.ToList(), []));
-		_jobQueue.Setup(queue => queue.Enqueue(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
+		_jobStore.Setup(store => store.Enqueue(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
 			.Callback((Job job, CancellationToken _) => _enqueued.Add(job))
 			.Returns(Task.CompletedTask);
 	}
 
 	private SyncPlaylistsJobHandler Handler()
 	{
-		return new SyncPlaylistsJobHandler(_syncPlaylists.Object, _jobQueue.Object, NullLogger<SyncPlaylistsJobHandler>.Instance);
+		return new SyncPlaylistsJobHandler(_syncPlaylists.Object, _jobStore.Object, NullLogger<SyncPlaylistsJobHandler>.Instance);
 	}
 
 	[Fact]
@@ -46,7 +46,7 @@ public class SyncPlaylistsJobHandlerTests
 	}
 
 	[Fact]
-	public async Task Queues_each_copy_in_the_lane_of_the_playlists_provider()
+	public async Task Queues_each_copy_in_the_worker_of_the_playlists_provider()
 	{
 		Playlist("pl-road-trip");
 		_playlists.Add(new Playlist { ExternalId = new YouTubePlaylistId("PLexampleRoadTrip0001"), Name = "Videos", Tracked = true });

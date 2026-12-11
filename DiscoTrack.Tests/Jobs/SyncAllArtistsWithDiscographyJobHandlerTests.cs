@@ -14,7 +14,7 @@ public class SyncAllArtistsWithDiscographyJobHandlerTests
 	private static readonly DateTimeOffset Now = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
 
 	private readonly Mock<ICatalogue> _catalogue = new();
-	private readonly Mock<IJobQueue> _jobQueue = new();
+	private readonly Mock<IJobStore> _jobStore = new();
 	private readonly Mock<IDiscographySource> _discographySource = new();
 	private readonly Mock<TimeProvider> _time = new();
 	private readonly JobSettings _settings = new() { ArtistDiscographyMaxAge = TimeSpan.FromDays(7) };
@@ -27,14 +27,14 @@ public class SyncAllArtistsWithDiscographyJobHandlerTests
 		_catalogue.Setup(catalogue => catalogue.GetArtists(It.IsAny<CancellationToken>())).ReturnsAsync([_tool, _puscifer]);
 		_discographySource.Setup(source => source.ArtistProvider).Returns(Provider.MusicBrainzArtist);
 		_time.Setup(time => time.GetUtcNow()).Returns(Now);
-		_jobQueue.Setup(queue => queue.Enqueue(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
+		_jobStore.Setup(store => store.Enqueue(It.IsAny<Job>(), It.IsAny<CancellationToken>()))
 			.Callback((Job job, CancellationToken _) => _enqueued.Add(job))
 			.Returns(Task.CompletedTask);
 	}
 
 	private SyncAllArtistsWithDiscographyJobHandler Handler()
 	{
-		return new SyncAllArtistsWithDiscographyJobHandler(_catalogue.Object, _jobQueue.Object, _discographySource.Object, _settings, _time.Object, NullLogger<SyncAllArtistsWithDiscographyJobHandler>.Instance);
+		return new SyncAllArtistsWithDiscographyJobHandler(_catalogue.Object, _jobStore.Object, _discographySource.Object, _settings, _time.Object, NullLogger<SyncAllArtistsWithDiscographyJobHandler>.Instance);
 	}
 
 	[Fact]
