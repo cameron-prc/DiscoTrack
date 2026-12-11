@@ -1,9 +1,11 @@
 using System.Net;
 using DiscoTrack.Jobs;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DiscoTrack.Infrastructure.Clients.Spotify;
 
-public class SpotifyRateLimitHandler(ILanePauses lanePauses, TimeProvider timeProvider) : DelegatingHandler
+// The lane is missing only when the client is used without the jobs, when there is nothing to pause
+public class SpotifyRateLimitHandler(TimeProvider timeProvider, [FromKeyedServices(JobLaneName.Spotify)] IJobLane? lane = null) : DelegatingHandler
 {
 	// How long the Spotify jobs wait when Spotify does not say for how long
 	private static readonly TimeSpan DefaultPause = TimeSpan.FromMinutes(1);
@@ -15,7 +17,7 @@ public class SpotifyRateLimitHandler(ILanePauses lanePauses, TimeProvider timePr
 
 		if (response.StatusCode == HttpStatusCode.TooManyRequests)
 		{
-			lanePauses.Pause(JobLane.Spotify, timeProvider.GetUtcNow() + (response.Headers.RetryAfter?.Delta ?? DefaultPause));
+			lane?.Pause(timeProvider.GetUtcNow() + (response.Headers.RetryAfter?.Delta ?? DefaultPause));
 		}
 
 		return response;

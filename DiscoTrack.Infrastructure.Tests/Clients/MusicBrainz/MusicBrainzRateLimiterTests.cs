@@ -61,7 +61,15 @@ public class MusicBrainzRateLimiterTests
 		_time.Advance(TimeSpan.FromSeconds(1));
 		await second.WaitAsync(TimeSpan.FromSeconds(5));
 		Assert.False(third.IsCompleted);
-		_time.Advance(TimeSpan.FromSeconds(1));
-		await third.WaitAsync(TimeSpan.FromSeconds(5));
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+		// The third request starts its wait a moment after the second is let through, so the clock is moved on until that wait is seen to end
+		while (!third.IsCompleted)
+		{
+			_time.Advance(TimeSpan.FromSeconds(1));
+			await Task.Delay(TimeSpan.FromMilliseconds(10), timeout.Token);
+		}
+
+		await third;
 	}
 }

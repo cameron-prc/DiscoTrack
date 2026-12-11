@@ -11,11 +11,11 @@ public class SpotifyRateLimitHandlerTests
 {
 	private static readonly DateTimeOffset Now = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
 
-	private readonly Mock<ILanePauses> _pauses = new();
+	private readonly Mock<IJobLane> _lane = new();
 
 	private HttpClient Client(HttpStatusCode status, TimeSpan? retryAfter = null)
 	{
-		var handler = new SpotifyRateLimitHandler(_pauses.Object, new FakeTimeProvider(Now))
+		var handler = new SpotifyRateLimitHandler(new FakeTimeProvider(Now), _lane.Object)
 		{
 			InnerHandler = new RespondingHandler(status, retryAfter),
 		};
@@ -24,12 +24,12 @@ public class SpotifyRateLimitHandlerTests
 	}
 
 	[Fact]
-	public async Task Send_pauses_the_spotify_jobs_for_as_long_as_spotify_asks_and_returns_the_response()
+	public async Task Send_pauses_its_lane_for_as_long_as_spotify_asks_and_returns_the_response()
 	{
 		var response = await Client(HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(30)).GetAsync("me/player/recently-played");
 
 		Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
-		_pauses.Verify(pauses => pauses.Pause(JobLane.Spotify, Now.AddSeconds(30)), Times.Once);
+		_lane.Verify(lane => lane.Pause(Now.AddSeconds(30)), Times.Once);
 	}
 
 	[Fact]
@@ -37,7 +37,7 @@ public class SpotifyRateLimitHandlerTests
 	{
 		await Client(HttpStatusCode.TooManyRequests).GetAsync("me/player/recently-played");
 
-		_pauses.Verify(pauses => pauses.Pause(JobLane.Spotify, Now.AddMinutes(1)), Times.Once);
+		_lane.Verify(lane => lane.Pause(Now.AddMinutes(1)), Times.Once);
 	}
 
 	[Theory]
@@ -49,7 +49,7 @@ public class SpotifyRateLimitHandlerTests
 		var response = await Client(status).GetAsync("me/player/recently-played");
 
 		Assert.Equal(status, response.StatusCode);
-		_pauses.Verify(pauses => pauses.Pause(It.IsAny<JobLane>(), It.IsAny<DateTimeOffset>()), Times.Never);
+		_lane.Verify(lane => lane.Pause(It.IsAny<DateTimeOffset>()), Times.Never);
 	}
 
 	private sealed class RespondingHandler(HttpStatusCode status, TimeSpan? retryAfter) : HttpMessageHandler

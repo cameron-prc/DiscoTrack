@@ -27,7 +27,6 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	private readonly Mock<IJobScheduler> _scheduler = new();
 	private readonly ServiceProvider _provider;
 	private readonly IJobQueue _queue;
-	private readonly ILanePauses _pauses;
 	private readonly IHostedService _service;
 	private Exception? _handlerThrows;
 	private bool _handlerBlocksUntilCancelled;
@@ -37,7 +36,6 @@ public sealed class JobBackgroundServiceTests : IDisposable
 		Migrator.Migrate(_db.ConnectionString);
 		_provider = BuildProvider();
 		_queue = _provider.GetRequiredService<IJobQueue>();
-		_pauses = _provider.GetRequiredService<ILanePauses>();
 		_service = _provider.GetRequiredService<IHostedService>();
 	}
 
@@ -198,7 +196,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	public async Task A_job_in_a_paused_lane_waits_while_other_lanes_run_and_runs_once_the_pause_ends()
 	{
 		var paused = new Job(JobType.SyncListenHistory);
-		_pauses.Pause(JobLane.Spotify, Now.AddMinutes(5));
+		_provider.GetRequiredKeyedService<IJobLane>(JobLaneName.Spotify).Pause(Now.AddMinutes(5));
 		await _service.StartAsync(CancellationToken.None);
 
 		await _queue.Enqueue(paused, CancellationToken.None);
@@ -233,10 +231,10 @@ public sealed class JobBackgroundServiceTests : IDisposable
 	}
 
 	[Fact]
-	public async Task A_runner_that_throws_does_not_stop_the_service_which_carries_on_after_a_wait()
+	public async Task A_runner_that_throws_does_not_stop_its_lane_which_carries_on_after_a_wait()
 	{
 		var failing = new Job(JobType.SyncLibrary);
-		var next = new Job(JobType.SyncListenHistory);
+		var next = new Job(JobType.TrimJobHistory);
 		var started = Channel.CreateUnbounded<Guid>();
 		var runner = new Mock<IJobRunner>();
 		runner
@@ -307,6 +305,7 @@ public sealed class JobBackgroundServiceTests : IDisposable
 			.AddSingleton(Options.Create(new SqliteOptions { ConnectionString = _db.ConnectionString }))
 			.AddSingleton<TimeProvider>(_time)
 			.AddSqliteJobQueue()
+			.AddJobLanes()
 			.AddKeyedScoped(JobType.SyncLibrary, (_, _) => MockHandler())
 			.AddKeyedScoped(JobType.SyncListenHistory, (_, _) => MockListenHistoryHandler())
 			.AddKeyedScoped(JobType.SyncPlaylists, (_, _) => Mock.Of<IJobHandler>())

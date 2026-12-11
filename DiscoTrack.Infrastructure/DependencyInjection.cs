@@ -60,7 +60,6 @@ public static class DependencyInjection
 			.ValidateDataAnnotations()
 			.ValidateOnStart();
 		services.TryAddSingleton(TimeProvider.System);
-		services.TryAddSingleton<ILanePauses, LanePauses>();
 		services.AddSingleton<IMusicBrainzRateLimiter, MusicBrainzRateLimiter>();
 		services.AddTransient<MusicBrainzRateLimitHandler>();
 		services.AddHttpClient<IMusicBrainzClient, MusicBrainzClient>((provider, http) =>
@@ -166,7 +165,6 @@ public static class DependencyInjection
 			return;
 		}
 
-		services.TryAddSingleton<ILanePauses, LanePauses>();
 		services.AddTransient<SpotifyRateLimitHandler>();
 		services.AddHttpClient<ISpotifyClient, SpotifyClient>((provider, http) =>
 				http.BaseAddress = new Uri(provider.GetRequiredService<IOptions<SpotifyOptions>>().Value.ApiBaseUrl.TrimEnd('/') + "/"))
@@ -193,7 +191,6 @@ public static class DependencyInjection
 
 		services.Replace(ServiceDescriptor.Singleton(settings));
 		services.TryAddSingleton(TimeProvider.System);
-		services.TryAddSingleton<ILanePauses, LanePauses>();
 		services.AddHostedService<JobBackgroundService>();
 		return services;
 	}

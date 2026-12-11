@@ -1,10 +1,16 @@
 using System.Net;
 using DiscoTrack.Jobs;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace DiscoTrack.Infrastructure.Clients.MusicBrainz;
 
-public class MusicBrainzRateLimitHandler(IMusicBrainzRateLimiter rateLimiter, ILanePauses lanePauses, IOptions<MusicBrainzOptions> options, TimeProvider timeProvider) : DelegatingHandler
+// The lane is missing only when the client is used without the jobs, when there is nothing to pause
+public class MusicBrainzRateLimitHandler(
+	IMusicBrainzRateLimiter rateLimiter,
+	IOptions<MusicBrainzOptions> options,
+	TimeProvider timeProvider,
+	[FromKeyedServices(JobLaneName.MusicBrainz)] IJobLane? lane = null) : DelegatingHandler
 {
 	// How long the MusicBrainz jobs wait when the server is still busy and does not say for how long
 	private static readonly TimeSpan DefaultPause = TimeSpan.FromMinutes(1);
@@ -31,7 +37,7 @@ public class MusicBrainzRateLimitHandler(IMusicBrainzRateLimiter rateLimiter, IL
 
 			if (attempt > _busyRetries)
 			{
-				lanePauses.Pause(JobLane.MusicBrainz, timeProvider.GetUtcNow() + (response.Headers.RetryAfter?.Delta ?? DefaultPause));
+				lane?.Pause(timeProvider.GetUtcNow() + (response.Headers.RetryAfter?.Delta ?? DefaultPause));
 
 				return response;
 			}

@@ -13,6 +13,7 @@ using DiscoTrack.Providers.ResolveProviderTracks;
 using DiscoTrack.ListenHistory.SyncListenHistory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace DiscoTrack;
 
@@ -29,9 +30,9 @@ public static class DependencyInjection
 	public static IServiceCollection AddJobs(this IServiceCollection services)
 	{
 		services.TryAddSingleton(TimeProvider.System);
-		services.TryAddSingleton<ILanePauses, LanePauses>();
 		services.TryAddSingleton(new JobSettings());
 		services.AddSingleton<IJobScheduler, JobScheduler>();
+		services.AddJobLanes();
 		services.AddScoped<SyncLibrary>();
 		services.AddKeyedScoped<IJobHandler, SyncLibraryJobHandler>(JobType.SyncLibrary);
 		services.AddScoped<IDiscographyAlbumResolver, DiscographyAlbumResolver>();
@@ -53,5 +54,24 @@ public static class DependencyInjection
 		services.AddKeyedScoped<IJobHandler, TrimJobHistoryJobHandler>(JobType.TrimJobHistory);
 		services.AddScoped<IJobRunner, JobRunner>();
 		return services;
+	}
+
+	/// <summary>The lanes, and which job types run in each. Every job type is listed under exactly one lane.</summary>
+	public static IServiceCollection AddJobLanes(this IServiceCollection services)
+	{
+		services.TryAddSingleton(TimeProvider.System);
+
+		return services
+			.AddJobLane(JobLaneName.MusicBrainz, JobType.SyncAlbumWithDiscography, JobType.SyncArtistWithDiscography)
+			.AddJobLane(JobLaneName.Spotify, JobType.SyncListenHistory, JobType.SyncPlaylists, JobType.SyncPlaylist)
+			.AddJobLane(JobLaneName.Local, JobType.SyncLibrary, JobType.SyncAllArtistsWithDiscography, JobType.SyncDueArtistsWithDiscography, JobType.TrimJobHistory);
+	}
+
+	// A lane is found by its name, by whatever pauses it, and with the others, by whatever runs them
+	private static IServiceCollection AddJobLane(this IServiceCollection services, JobLaneName name, params JobType[] jobTypes)
+	{
+		return services
+			.AddKeyedSingleton<IJobLane>(name, (provider, _) => ActivatorUtilities.CreateInstance<JobLane>(provider, name, jobTypes))
+			.AddSingleton(provider => provider.GetRequiredKeyedService<IJobLane>(name));
 	}
 }
